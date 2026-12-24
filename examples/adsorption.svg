@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 864 308" role="img" aria-labelledby="title desc">
+<title id="title">Random sequential adsorption of a five-vertex particle</title>
+<desc id="desc">An input polygon, an early stage, and one final configuration in the same square periodic box.</desc>
+<rect width="864" height="308" rx="10" fill="#f6f8f9"/>
+<defs><clipPath id="box"><rect x="0" y="0" width="222" height="222"/></clipPath>
+<polygon id="p" points="0.169842,-0.936790 -0.735980,0.535170 0.169842,0.648398 0.283069,-0.030968 0.735980,0.195487"/></defs>
+<g transform="translate(33 17)">
+<use href="#p" transform="translate(103 126) scale(116)" fill="#127769"/>
+<g font-family="Arial, sans-serif" text-anchor="middle"><text x="111" y="265" font-size="14" fill="#4f6974">Area = 1</text><text x="111" y="246" font-weight="600" font-size="16" fill="#162f36">Particle</text></g></g>
+<g transform="translate(321 17)">
+<rect width="222" height="222" fill="white"/>
+<g clip-path="url(#box)">
+<use href="#p" transform="translate(77.29909 60.18918) rotate(-57.17792) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(199.56551 59.54076) rotate(-237.33896) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(26.85555 48.27279) rotate(-128.30060) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(161.52633 100.50037) rotate(-168.27928) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(176.45796 32.25282) rotate(-17.60109) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(195.34781 140.00126) rotate(-250.64388) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.70749 97.04237) rotate(-68.27628) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(55.51599 140.35275) rotate(-308.58232) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(96.42561 18.34307) rotate(-3.44070) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(96.42561 240.34307) rotate(-3.44070) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(169.39732 181.68401) rotate(-305.57594) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(6.74946 129.81692) rotate(-222.71357) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(228.74946 129.81692) rotate(-222.71357) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(6.69501 39.24626) rotate(-308.45568) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(228.69501 39.24626) rotate(-308.45568) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(136.85814 -5.13443) rotate(-91.22344) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(136.85814 216.86557) rotate(-91.22344) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(92.93500 121.50284) rotate(-234.05015) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-7.89813 91.65690) rotate(-194.63559) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(214.10187 91.65690) rotate(-194.63559) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(24.46133 76.41465) rotate(-168.15976) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.54292 4.48290) rotate(-252.36089) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.54292 226.48290) rotate(-252.36089) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(144.24009 28.32559) rotate(-255.07565) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(76.94225 178.60088) rotate(-23.96584) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-11.93010 11.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-11.93010 233.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(210.06990 11.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(210.06990 233.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+</g><rect width="222" height="222" fill="none" stroke="#b7cdd0" stroke-width="1"/>
+<g font-family="Arial, sans-serif" text-anchor="middle"><text x="111" y="265" font-size="14" fill="#4f6974">20 accepted</text><text x="111" y="246" font-weight="600" font-size="16" fill="#162f36">Early configuration</text></g></g>
+<g transform="translate(609 17)">
+<rect width="222" height="222" fill="white"/>
+<g clip-path="url(#box)">
+<use href="#p" transform="translate(77.29909 60.18918) rotate(-57.17792) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(199.56551 59.54076) rotate(-237.33896) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(26.85555 48.27279) rotate(-128.30060) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(161.52633 100.50037) rotate(-168.27928) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(176.45796 32.25282) rotate(-17.60109) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(195.34781 140.00126) rotate(-250.64388) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.70749 97.04237) rotate(-68.27628) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(55.51599 140.35275) rotate(-308.58232) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(96.42561 18.34307) rotate(-3.44070) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(96.42561 240.34307) rotate(-3.44070) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(169.39732 181.68401) rotate(-305.57594) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(6.74946 129.81692) rotate(-222.71357) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(228.74946 129.81692) rotate(-222.71357) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(6.69501 39.24626) rotate(-308.45568) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(228.69501 39.24626) rotate(-308.45568) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(136.85814 -5.13443) rotate(-91.22344) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(136.85814 216.86557) rotate(-91.22344) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(92.93500 121.50284) rotate(-234.05015) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-7.89813 91.65690) rotate(-194.63559) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(214.10187 91.65690) rotate(-194.63559) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(24.46133 76.41465) rotate(-168.15976) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.54292 4.48290) rotate(-252.36089) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(120.54292 226.48290) rotate(-252.36089) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(144.24009 28.32559) rotate(-255.07565) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(76.94225 178.60088) rotate(-23.96584) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-11.93010 11.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-11.93010 233.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(210.06990 11.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(210.06990 233.26878) rotate(-163.04156) scale(18.5)" fill="#127769" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(51.15864 12.88563) rotate(-256.58527) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(51.15864 234.88563) rotate(-256.58527) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(25.52382 156.17468) rotate(-133.25966) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(166.76082 134.28786) rotate(-139.76064) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(71.40163 98.74576) rotate(-12.77089) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(40.41016 102.11146) rotate(-159.67064) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(154.71483 164.03725) rotate(-113.96606) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(132.82177 180.82638) rotate(-179.52968) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(27.56817 182.74328) rotate(-127.56173) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(174.04013 67.88942) rotate(-34.80075) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(78.02491 -3.82613) rotate(-210.08224) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(78.02491 218.17387) rotate(-210.08224) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(103.04360 159.07168) rotate(-93.55533) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(15.89482 10.06706) rotate(-68.99781) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(15.89482 232.06706) rotate(-68.99781) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(237.89482 10.06706) rotate(-68.99781) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(237.89482 232.06706) rotate(-68.99781) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(31.39849 -6.48619) rotate(-31.60536) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(31.39849 215.51381) rotate(-31.60536) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(175.69029 -9.61944) rotate(-52.21504) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(175.69029 212.38056) rotate(-52.21504) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(111.09339 43.52497) rotate(-56.90568) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(200.22339 193.72914) rotate(-150.65645) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(130.76940 63.62838) rotate(-209.75830) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(81.47164 35.93814) rotate(-287.32126) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(52.18984 172.31683) rotate(-187.28655) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(132.07195 144.89920) rotate(-169.97466) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(32.73871 130.74123) rotate(-206.10849) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(94.98896 202.87133) rotate(-66.61472) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(99.24428 74.12659) rotate(-105.45737) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(52.71160 77.66770) rotate(-328.85466) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(154.00921 72.67246) rotate(-335.09619) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-9.20224 165.69445) rotate(-148.96377) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(212.79776 165.69445) rotate(-148.96377) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(159.87807 7.68628) rotate(-122.49279) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(159.87807 229.68628) rotate(-122.49279) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-4.83059 -13.15557) rotate(-100.60390) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-4.83059 208.84443) rotate(-100.60390) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(217.16941 -13.15557) rotate(-100.60390) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(217.16941 208.84443) rotate(-100.60390) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(17.03340 104.93858) rotate(-86.66991) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(239.03340 104.93858) rotate(-86.66991) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(131.42879 117.97740) rotate(-158.03635) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(51.66631 39.86261) rotate(-80.15245) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(54.99575 197.99253) rotate(-137.39936) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(185.33596 106.27374) rotate(-5.82991) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-17.31581 124.15445) rotate(-57.22415) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(204.68419 124.15445) rotate(-57.22415) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(186.13236 158.18138) rotate(-301.82179) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(153.09482 200.87441) rotate(-229.26912) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(3.84533 180.78819) rotate(-312.80175) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(225.84533 180.78819) rotate(-312.80175) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(82.36541 141.09326) rotate(-258.81896) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(103.39760 111.13833) rotate(-55.92260) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(-0.14242 63.56037) rotate(-70.86937) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(221.85758 63.56037) rotate(-70.86937) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(103.79351 184.12531) rotate(-128.77818) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(58.05014 121.45580) rotate(-251.07515) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(155.60496 47.41837) rotate(-333.15382) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(192.04419 10.44695) rotate(-215.53191) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(192.04419 232.44695) rotate(-215.53191) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(195.87017 77.81918) rotate(-291.68025) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(58.75544 -5.59963) rotate(-200.25525) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(58.75544 216.40037) rotate(-200.25525) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(194.02482 38.14609) rotate(-165.01245) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(2.72184 24.20918) rotate(-120.50620) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(224.72184 24.20918) rotate(-120.50620) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(112.71176 136.87187) rotate(-211.54582) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(142.12330 97.26018) rotate(-226.75503) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(51.15552 63.50544) rotate(-149.76079) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(126.02936 31.32726) rotate(-229.05377) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(13.54255 -16.87364) rotate(-47.42738) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(13.54255 205.12636) rotate(-47.42738) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(235.54255 -16.87364) rotate(-47.42738) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+<use href="#p" transform="translate(235.54255 205.12636) rotate(-47.42738) scale(18.5)" fill="#90aab6" stroke="white" stroke-width=".013"/>
+</g><rect width="222" height="222" fill="none" stroke="#b7cdd0" stroke-width="1"/>
+<g font-family="Arial, sans-serif" text-anchor="middle"><text x="111" y="265" font-size="14" fill="#4f6974">73 accepted</text><text x="111" y="246" font-weight="600" font-size="16" fill="#162f36">Final configuration</text></g></g>
+</svg>

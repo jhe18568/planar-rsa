@@ -1,0 +1,8 @@
+{
+  "id": "dimer",
+  "kind": "union",
+  "primitives": [
+    {"kind": "disk", "x": -0.6, "y": 0, "r": 1},
+    {"kind": "disk", "x":  0.6, "y": 0, "r": 1}
+  ]
+}

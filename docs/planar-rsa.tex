@@ -1,0 +1,195 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[margin=23mm,top=22mm,bottom=23mm,footskip=11mm]{geometry}
+\usepackage{amsmath,amssymb,newtxtext,newtxmath,booktabs,microtype,graphicx}
+\usepackage{tikz}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,urlcolor=tealblue,linkcolor=tealblue]{hyperref}
+\definecolor{tealblue}{HTML}{136362}
+\definecolor{ink}{HTML}{172932}
+\definecolor{mute}{HTML}{465C64}
+\definecolor{edge}{HTML}{a5bfc0}
+\definecolor{fog}{HTML}{e4eded}
+\definecolor{shade}{HTML}{c4e5df}
+\definecolor{ochre}{HTML}{995529}
+\hypersetup{pdftitle={Saturation in planar random sequential adsorption},pdfsubject={Geometric series, decision times and shape effects},pdfdisplaydoctitle=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlength{\emergencystretch}{1.5em}
+\renewcommand{\baselinestretch}{1.10}
+\pagestyle{fancy}\fancyhf{}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0.35pt}
+\fancyfoot[L]{\footnotesize\color{mute}\href{https://doi.org/10.5281/zenodo.25323427}{Saturation preprint}\quad $\cdot$\quad\href{https://github.com/jhe18568/rsa-local-decisions/tree/main/lean}{Proofs accompanying the preprint}}
+\fancyfoot[R]{\footnotesize\color{mute}Planar RSA\quad\textbar\quad\thepage\,/\,2}
+\newcommand{\titleline}[1]{{\fontsize{20}{23}\selectfont\bfseries #1\par}\vspace{1pt}{\color{tealblue}\hrule height .8pt}\vspace{5pt}}
+\newcommand{\sect}[1]{\par\vspace{5pt}{\color{tealblue}\large\bfseries #1\par}\nopagebreak}
+\newcommand{\captext}[1]{{\small\color{mute}#1\par}}
+\newcommand{\vcshape}{%
+\begin{tikzpicture}[x=15mm,y=15mm]
+\path[fill=shade,draw=tealblue,line width=.85pt] (0.482357,-0.341977)
+.. controls (0.482357,-0.322105) and (0.480059,-0.302299) .. (0.475510,-0.282955)
+.. controls (0.401900,0.030013) and (0.315799,0.339912) .. (0.217414,0.645997)
+.. controls (0.205021,0.684552) and (0.184926,0.720189) .. (0.158347,0.750745)
+.. controls (0.131768,0.781301) and (0.099260,0.806140) .. (0.062793,0.823756)
+.. controls (0.043212,0.833214) and (0.021746,0.838127) .. (0.000000,0.838127)
+.. controls (-0.021746,0.838127) and (-0.043212,0.833214) .. (-0.062793,0.823756)
+.. controls (-0.099260,0.806140) and (-0.131768,0.781301) .. (-0.158347,0.750745)
+.. controls (-0.184926,0.720189) and (-0.205021,0.684552) .. (-0.217414,0.645997)
+.. controls (-0.315799,0.339912) and (-0.401900,0.030013) .. (-0.475510,-0.282955)
+.. controls (-0.483315,-0.316142) and (-0.484460,-0.350547) .. (-0.478879,-0.384179)
+.. controls (-0.473298,-0.417812) and (-0.461101,-0.450003) .. (-0.442995,-0.478890)
+.. controls (-0.424888,-0.507776) and (-0.401232,-0.532785) .. (-0.373395,-0.552467)
+.. controls (-0.345558,-0.572149) and (-0.314094,-0.586115) .. (-0.280823,-0.593555)
+.. controls (-0.095892,-0.634909) and (0.095892,-0.634909) .. (0.280823,-0.593555)
+.. controls (0.318743,-0.585075) and (0.354255,-0.568134) .. (0.384704,-0.543997)
+.. controls (0.415154,-0.519860) and (0.439753,-0.489152) .. (0.456663,-0.454169)
+.. controls (0.473574,-0.419186) and (0.482357,-0.380832) .. (0.482357,-0.341977) -- cycle;
+\end{tikzpicture}}
+\newcommand{\twoshapes}{%
+\begin{tikzpicture}[x=11mm,y=11mm]
+\begin{scope}[shift={(-.85,0)},rotate=90]
+\path[fill=shade,draw=tealblue,line width=.8pt] (1.121515,-0.251754)
+.. controls (1.121515,-0.245406) and (1.120302,-0.239116) .. (1.117941,-0.233224)
+.. controls (1.115580,-0.227331) and (1.112115,-0.221944) .. (1.107732,-0.217352)
+.. controls (1.103349,-0.212760) and (1.098129,-0.209048) .. (1.092353,-0.206415)
+.. controls (0.483657,0.071000) and (-0.125316,0.347806) .. (-0.734566,0.624002)
+.. controls (-0.742151,0.627441) and (-0.750478,0.628924) .. (-0.758784,0.628314)
+.. controls (-0.767090,0.627705) and (-0.775111,0.625023) .. (-0.782113,0.620514)
+.. controls (-0.789116,0.616006) and (-0.794876,0.609813) .. (-0.798868,0.602504)
+.. controls (-0.802860,0.595194) and (-0.804956,0.587001) .. (-0.804964,0.578672)
+.. controls (-0.805241,0.301847) and (-0.805241,0.025022) .. (-0.804964,-0.251804)
+.. controls (-0.804955,-0.260539) and (-0.802650,-0.269118) .. (-0.798280,-0.276681)
+.. controls (-0.793910,-0.284244) and (-0.787629,-0.290526) .. (-0.780066,-0.294896)
+.. controls (-0.772502,-0.299266) and (-0.763923,-0.301571) .. (-0.755188,-0.301579)
+.. controls (-0.146213,-0.302188) and (0.462764,-0.302188) .. (1.071739,-0.301579)
+.. controls (1.080480,-0.301571) and (1.089064,-0.299263) .. (1.096631,-0.294887)
+.. controls (1.104198,-0.290512) and (1.110480,-0.284223) .. (1.114848,-0.276652)
+.. controls (1.119216,-0.269081) and (1.121515,-0.260495) .. (1.121515,-0.251754) -- cycle;
+\end{scope}
+\begin{scope}[shift={(.85,0)},rotate=-90]
+\path[fill=fog,draw=mute,line width=.8pt] (0.805172,0.163434)
+.. controls (0.805172,0.301847) and (0.805102,0.440260) .. (0.804964,0.578672)
+.. controls (0.804956,0.587001) and (0.802860,0.595194) .. (0.798868,0.602504)
+.. controls (0.794876,0.609813) and (0.789116,0.616006) .. (0.782113,0.620514)
+.. controls (0.775111,0.625023) and (0.767090,0.627705) .. (0.758784,0.628314)
+.. controls (0.750478,0.628924) and (0.742151,0.627441) .. (0.734566,0.624002)
+.. controls (0.125316,0.347806) and (-0.483657,0.071000) .. (-1.092353,-0.206415)
+.. controls (-1.098129,-0.209048) and (-1.103349,-0.212760) .. (-1.107732,-0.217352)
+.. controls (-1.112115,-0.221944) and (-1.115580,-0.227331) .. (-1.117941,-0.233224)
+.. controls (-1.120302,-0.239116) and (-1.121515,-0.245406) .. (-1.121515,-0.251754)
+.. controls (-1.121515,-0.260495) and (-1.119216,-0.269081) .. (-1.114848,-0.276652)
+.. controls (-1.110480,-0.284223) and (-1.104198,-0.290512) .. (-1.096631,-0.294887)
+.. controls (-1.089064,-0.299263) and (-1.080480,-0.301571) .. (-1.071739,-0.301579)
+.. controls (-0.462764,-0.302188) and (0.146213,-0.302188) .. (0.755188,-0.301579)
+.. controls (0.763923,-0.301571) and (0.772502,-0.299266) .. (0.780066,-0.294896)
+.. controls (0.787629,-0.290526) and (0.793910,-0.284244) .. (0.798280,-0.276681)
+.. controls (0.802650,-0.269118) and (0.804955,-0.260539) .. (0.804964,-0.251804)
+.. controls (0.805102,-0.113391) and (0.805172,0.025022) .. (0.805172,0.163434) -- cycle;
+\end{scope}
+\end{tikzpicture}}
+\begin{document}
+\color{ink}
+\setlength{\abovedisplayskip}{6pt}
+\setlength{\belowdisplayskip}{6pt}
+\setlength{\abovedisplayshortskip}{4pt}
+\setlength{\belowdisplayshortskip}{5pt}
+\titleline{Saturation in planar random sequential adsorption}
+Identical particles of shape $S$ arrive on an initially empty plane with independent uniform orientations. Each stays where it lands unless its interior intersects the interior of an accepted particle. The quantity of interest is the mean fraction $\theta_\infty$ of the plane covered at saturation.
+
+\sect{From the particle shape to the acceptance rate}
+Let $S$ be compact with nonempty interior of area $A$. Write $x=(\mathbf r,\phi)$ for a pose, $d\mu=d^2\mathbf r\,d\phi/(2\pi)$, and $B_x$ for the set of poses that conflict with $x$. Fix a test pose $o$ and set $B=B_o$, $E=\mu(B)$ and $\nu=\mu/E$. Proposals form a Poisson process of intensity $d\mu\,dt$. Use the scaled time $u=Et$.
+
+For a bounded region $C$ of pose space, let $Q(C,u)$ be the probability that no particle has been accepted in $C$ by $u$. A proposal at $x\in C$ ends this event only when $C$ and $B_x$ are both empty. Hence
+\begin{equation}
+\partial_u Q(C,u)=-\int_C Q(C\cup B_x,u)\,d\nu(x),\qquad Q(C,0)=1.
+\end{equation}
+By translation and rotation invariance, $Q(B,u)$ is the acceptance probability. Integrating the accepted area gives $\theta_\infty=(A/E)\int_0^\infty Q(B,u)\,du$.
+
+\sect{A positive series of spatial integrals}
+Read the relevant proposals backwards. Keep a set $C$ that must contain no earlier acceptance, and a list $L$ of rejected proposals that still need an earlier blocker. Write
+\[
+ U=C\cup\bigcup_{y\in L} B_y,\qquad V=\nu(U),\qquad L_x=\{y\in L:x\notin B_y\}.
+\]
+At each step the mean waiting interval is $1/V$ in scaled time. A rejection adds $x$ to the list. An acceptance outside $C$ clears the demands blocked by $x$ and enlarges $C$ by $B_x$. The two contributions give
+\begin{align}
+ a_0(C,L)&=\frac{\mathbf 1_{\{L=\varnothing\}}}{V},\notag\\
+ a_{n+1}(C,L)&=\frac{1}{V}\left[\int_U a_n(C,L\cup\{x\})\,d\nu(x)
+       +\int_{U\setminus C} a_n(C\cup B_x,L_x)\,d\nu(x)\right],\label{rec}\\
+ \theta_\infty&=\frac{A}{E}\sum_{n=0}^\infty a_n(B,\varnothing).\label{sum}
+\end{align}
+The terms are nonnegative. The first contribution $A/E$ counts particles with no earlier conflicting proposal. For disks it gives the $1/4$ term of \href{https://doi.org/10.1088/0305-4470/28/14/010}{Caser and Hilhorst (1995)}. The order $n$ counts relevant proposals, including rejected ones.
+
+\sect{A curved particle with unit area}
+\begin{minipage}[c]{.19\linewidth}\centering\vcshape\\[-1pt]\small VC8\end{minipage}%
+\begin{minipage}[c]{.81\linewidth}\raggedright
+The perimeter $P$ gives $E=2A+P^2/(2\pi)\simeq 4.45162$. The first entry is exact up to rounding. Monte Carlo integration gives the other partial sums $S_K=(A/E)\sum_{n=0}^K a_n(B,\varnothing)$.\par\vspace{2pt}
+\centerline{\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}cccc@{}}
+\toprule
+$S_0$ & $S_2$ & $S_8$ & $S_{16}$ \\
+\midrule
+0.22464 & 0.26235 & 0.31537 & 0.34182\\
+\bottomrule
+\end{tabular*}}
+\end{minipage}
+
+Direct simulation in $300\times300$ periodic boxes gives $0.60190\pm0.00014$ (one standard error). The \href{https://github.com/jhe18568/planar-rsa}{open-source solver} makes this comparison quick. The gap at order 16 motivates summing long sequences of rejections together.
+
+\captext{For disks, a different integration over proposal positions gives about $0.54713$, compared with $0.5470735$ from \href{https://doi.org/10.1103/PhysRevE.88.053312}{Zhang and Torquato (2013)}. This integral follows the earlier proposals that compete with a test disk.}
+\newpage
+\titleline{Timing and shape effects}
+\sect{When is the fate of a point decided?}
+For a fixed point $z$, let $Y_z$ indicate eventual coverage and $p_z(t)=\Pr(Y_z=1\mid\mathcal F_t)$, where $\mathcal F_t$ records the process up to time $t$. Define the decision and coverage times by
+\begin{equation}
+ D_z=\inf\{t:p_z(t)\in\{0,1\}\},\qquad
+ \tau_z=\inf\{t:z\text{ is covered at }t\}.
+\end{equation}
+\begin{minipage}[c]{.25\linewidth}\centering
+\begin{tikzpicture}[x=10mm,y=10mm]
+\foreach \i in {0,60,...,300}{\draw[fill=fog,draw=mute,line width=.55pt] (\i:1.12) circle (.5);}
+\draw[dashed,draw=tealblue,fill=shade!55,line width=.7pt] (0,0) circle (.5);
+\fill[ink] (0,0) circle (.045);
+\node[above right,inner sep=1pt] at (0,0) {$z$};
+\end{tikzpicture}\end{minipage}%
+\begin{minipage}[c]{.75\linewidth}
+Six unit-diameter disks with centers on a regular hexagon of circumradius $1.12$ leave a small central pocket. Any disk accepted there covers $z$, and outside arrivals cannot block it. The dashed disk is one possible future placement. If the allowed centers have area $v$, the mean remaining wait is $1/v$.
+\end{minipage}
+
+For unit rods on a line, $\mathbb E D_z=\tfrac32\theta_\infty$. For planar disks, $D_z$ is almost surely finite but has infinite mean. The two late-time probabilities have different orders,
+\begin{equation}
+ \Pr(D_z>t)\asymp t^{-1},\qquad
+ \theta_\infty-\theta(t)=\Pr(t<\tau_z<\infty)\asymp t^{-1/2}.
+\end{equation}
+Thus, of the points still to be covered, the fraction whose coverage is already certain tends to one.
+
+\sect{A dilute mirror component}
+\begin{minipage}[c]{.73\linewidth}
+Let $x$ be the incoming fraction of the mirror image of a rounded scalene triangle. At fixed time, taking $x\downarrow0$ recovers the pure system. At saturation, even a very rare mirror particle has time to reach cavities that the majority shape cannot occupy.
+\end{minipage}%
+\begin{minipage}[c]{.27\linewidth}\centering\twoshapes\end{minipage}
+
+For the pair shown, a local arrangement of six majority particles leaves a set of admissible mirror poses of positive measure protected from further majority arrivals. This gives the strict inequality
+\begin{equation}
+ \lim_{x\downarrow0}\lim_{t\to\infty}\theta(x,t)
+ \;>\;\lim_{t\to\infty}\lim_{x\downarrow0}\theta(x,t)=\theta_\infty(0).
+\end{equation}
+In a separate equal-flux comparison, the mixture exceeded the mean of the two pure coverages by $1.066\pm0.015$ percentage points in $96\times96$ periodic boxes. This measures the effect at $x=1/2$.
+
+\sect{Opening a C-shaped particle}
+\begin{minipage}[c]{.2\linewidth}\centering
+\begin{tikzpicture}[x=10mm,y=10mm]
+\draw[line width=5.6mm,line cap=round,draw=shade] (36:1.02) arc (36:324:1.02);
+\draw[line width=.55pt,draw=tealblue] (36:1.02) arc (36:324:1.02);
+\draw[<->,draw=ink,line width=.5pt] (.825,-.316) -- (.825,.316);
+\node[anchor=west,font=\small,inner sep=1pt] at (.85,0) {$g$};
+\end{tikzpicture}\end{minipage}%
+\begin{minipage}[c]{.8\linewidth}
+Thicken a circular arc of radius $\rho r$ by $r$, with $\rho>2$. Let $g$ be the gap between its rounded ends and $\varepsilon=g/(2r)-1$. As $\varepsilon\downarrow0$, each of two angular widths scales as $\varepsilon$, while the tangential range scales as $\sqrt\varepsilon$.
+\end{minipage}\par
+For two such particles the measure of interlocking poses, summed over both openings in pose space, is
+\begin{equation}
+ \mu_{\rm link}=\frac{64r^2}{15\pi}\,\varepsilon^{5/2}
+       + O_\rho(r^2\varepsilon^{7/2}).
+\end{equation}
+This exponent describes a local two-particle opportunity. The time needed to fill a whole layer also depends on the abundance of these opportunities.
+\end{document}

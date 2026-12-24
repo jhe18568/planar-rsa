@@ -1,0 +1,9 @@
+{
+  "shapes": [{"id": "arc", "kind": "continuous_c_arc", "rho": 3.5, "q": 1.005}],
+  "tasks": [{
+    "label": "arc", "shape_id": "arc", "L": 16, "seed": 42001,
+    "tau_prefill": 64, "tau_milestones": [1, 10, 50],
+    "voxel_finish": true, "init_voxel_dx": 0.2, "init_voxel_nt": 32,
+    "verify_overlap": true
+  }]
+}

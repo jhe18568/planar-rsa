@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "Please cite this software if you use it in your research."
+title: "Planar RSA: Random sequential adsorption in two dimensions"
+type: software
+authors:
+  - family-names: He
+    given-names: Yiming
+    orcid: "https://orcid.org/0009-0003-7429-6158"
+repository-code: "https://github.com/jhe18568/planar-rsa"
+license: Apache-2.0

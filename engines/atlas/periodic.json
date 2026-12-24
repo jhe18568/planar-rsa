@@ -1,0 +1,7 @@
+{
+  "shapes": [{"id":"disk","primitives":[{"kind":"disk","x":0,"y":0,"r":1}],"theta_period":6.283185307179586,"normalize_area":true}],
+  "configs": [
+    {"label":"separated","shape_id":"disk","L":10,"poses":[[1,1,0],[3,1,0]]},
+    {"label":"periodic","shape_id":"disk","L":10,"poses":[[0.2,5,0],[9.8,5,0]]}
+  ]
+}

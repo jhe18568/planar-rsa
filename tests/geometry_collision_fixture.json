@@ -1,0 +1,1283 @@
+{
+  "schema": "planar_rsa_geometry_collision_fixture/v1",
+  "conventions": {
+    "overlap_definition": "Strict open interior intersection: int(P1(q1)) intersect int(P2(q2)) != empty.",
+    "continuous_vs_polygon": "Continuous polar Fourier curves and sampled polygons are distinct geometries and MUST NOT be conflated; see sep_cont_* cases.",
+    "origin_convention": "Polar Fourier shapes keep local origin at polar center (0,0) so unit-area scaling preserves exact degree-K trigonometric polynomials. Shapes with symmetry_order >= 2 have centroid == (0,0); mixed_asym_cont has nonzero centroid offset.",
+    "proof_vs_fp64": "Every expected_verdict is proven independently by FLINT/Arb 256-bit ball branch-and-bound (continuous) or FLINT/Arb 256-bit SAT + exact rational Fraction topology (polygons), separate from binary64 solver execution."
+  },
+  "shapes": {
+    "f4_cvx_cont": {
+      "kind": "polar_fourier",
+      "a0": 1.0,
+      "modes": [
+        [4, 0.04, 0.0]
+      ],
+      "normalize_area": true,
+      "origin": "polar_center_equals_centroid"
+    },
+    "f4_conc_cont": {
+      "kind": "polar_fourier",
+      "a0": 1.0,
+      "modes": [
+        [4, 0.09, 0.0]
+      ],
+      "normalize_area": true,
+      "origin": "polar_center_equals_centroid"
+    },
+    "mixed_asym_cont": {
+      "kind": "polar_fourier",
+      "a0": 1.0,
+      "modes": [
+        [2, 0.1, -0.03],
+        [3, 0.05, 0.04],
+        [5, -0.03, 0.02]
+      ],
+      "normalize_area": true,
+      "origin": "polar_center_nonzero_centroid"
+    },
+    "hf16_cont": {
+      "kind": "polar_fourier",
+      "a0": 1.0,
+      "modes": [
+        [12, 0.06, 0.0],
+        [16, 0.04, -0.02]
+      ],
+      "normalize_area": true,
+      "origin": "polar_center_equals_centroid"
+    },
+    "big_cont": {
+      "kind": "polar_fourier",
+      "a0": 2.0,
+      "modes": [
+        [4, 0.18, 0.0]
+      ],
+      "normalize_area": false,
+      "origin": "polar_center_equals_centroid"
+    },
+    "small_cont": {
+      "kind": "polar_fourier",
+      "a0": 0.35,
+      "modes": [
+        [3, 0.05, 0.02]
+      ],
+      "normalize_area": false,
+      "origin": "polar_center_equals_centroid"
+    },
+    "tiny_disk_cont": {
+      "kind": "polar_fourier",
+      "a0": 1e-06,
+      "modes": [],
+      "normalize_area": false,
+      "origin": "polar_center_equals_centroid"
+    },
+    "f4_dyadic_exact": {
+      "kind": "polar_fourier",
+      "a0": 1.0,
+      "modes": [
+        [4, 0.125, 0.0]
+      ],
+      "normalize_area": false,
+      "origin": "polar_center_equals_centroid"
+    },
+    "f4_poly32_auto4": {
+      "id": "f4_poly32_auto4",
+      "kind": "union",
+      "normalize_area": true,
+      "primitives": [
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797584, 0.6434671708797582],
+            [0.5202139598921827, 0.778555210193674],
+            [0.38268343236508984, 0.9238795325112867],
+            [0.20750579408386077, 1.0432020734427272],
+            [0, 1.09],
+            [-0.2075057940838607, 1.0432020734427272],
+            [-0.3826834323650898, 0.9238795325112867],
+            [-0.5202139598921826, 0.778555210193674],
+            [-0.6434671708797582, 0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797582, 0.6434671708797584],
+            [-0.778555210193674, 0.5202139598921827],
+            [-0.9238795325112867, 0.38268343236508984],
+            [-1.0432020734427272, 0.20750579408386077],
+            [-1.09, 0],
+            [-1.0432020734427272, -0.2075057940838607],
+            [-0.9238795325112867, -0.3826834323650898],
+            [-0.778555210193674, -0.5202139598921826],
+            [-0.6434671708797584, -0.6434671708797582]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797584, -0.6434671708797582],
+            [-0.5202139598921827, -0.778555210193674],
+            [-0.38268343236508984, -0.9238795325112867],
+            [-0.20750579408386077, -1.0432020734427272],
+            [0, -1.09],
+            [0.2075057940838607, -1.0432020734427272],
+            [0.3826834323650898, -0.9238795325112867],
+            [0.5202139598921826, -0.778555210193674],
+            [0.6434671708797582, -0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797582, -0.6434671708797584],
+            [0.778555210193674, -0.5202139598921827],
+            [0.9238795325112867, -0.38268343236508984],
+            [1.0432020734427272, -0.20750579408386077],
+            [1.09, 0],
+            [1.0432020734427272, 0.2075057940838607],
+            [0.9238795325112867, 0.3826834323650898],
+            [0.778555210193674, 0.5202139598921826],
+            [0.6434671708797584, 0.6434671708797582]
+          ],
+          "r": 0
+        }
+      ]
+    },
+    "f4_poly32_fan32": {
+      "id": "f4_poly32_fan32",
+      "kind": "union",
+      "normalize_area": true,
+      "primitives": [
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797584, 0.6434671708797582],
+            [0.5202139598921827, 0.778555210193674]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.5202139598921827, 0.778555210193674],
+            [0.38268343236508984, 0.9238795325112867]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.38268343236508984, 0.9238795325112867],
+            [0.20750579408386077, 1.0432020734427272]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.20750579408386077, 1.0432020734427272],
+            [0, 1.09]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0, 1.09],
+            [-0.2075057940838607, 1.0432020734427272]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.2075057940838607, 1.0432020734427272],
+            [-0.3826834323650898, 0.9238795325112867]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.3826834323650898, 0.9238795325112867],
+            [-0.5202139598921826, 0.778555210193674]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.5202139598921826, 0.778555210193674],
+            [-0.6434671708797582, 0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797582, 0.6434671708797584],
+            [-0.778555210193674, 0.5202139598921827]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.778555210193674, 0.5202139598921827],
+            [-0.9238795325112867, 0.38268343236508984]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.9238795325112867, 0.38268343236508984],
+            [-1.0432020734427272, 0.20750579408386077]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-1.0432020734427272, 0.20750579408386077],
+            [-1.09, 0]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-1.09, 0],
+            [-1.0432020734427272, -0.2075057940838607]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-1.0432020734427272, -0.2075057940838607],
+            [-0.9238795325112867, -0.3826834323650898]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.9238795325112867, -0.3826834323650898],
+            [-0.778555210193674, -0.5202139598921826]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.778555210193674, -0.5202139598921826],
+            [-0.6434671708797584, -0.6434671708797582]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797584, -0.6434671708797582],
+            [-0.5202139598921827, -0.778555210193674]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.5202139598921827, -0.778555210193674],
+            [-0.38268343236508984, -0.9238795325112867]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.38268343236508984, -0.9238795325112867],
+            [-0.20750579408386077, -1.0432020734427272]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.20750579408386077, -1.0432020734427272],
+            [0, -1.09]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0, -1.09],
+            [0.2075057940838607, -1.0432020734427272]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.2075057940838607, -1.0432020734427272],
+            [0.3826834323650898, -0.9238795325112867]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.3826834323650898, -0.9238795325112867],
+            [0.5202139598921826, -0.778555210193674]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.5202139598921826, -0.778555210193674],
+            [0.6434671708797582, -0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797582, -0.6434671708797584],
+            [0.778555210193674, -0.5202139598921827]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.778555210193674, -0.5202139598921827],
+            [0.9238795325112867, -0.38268343236508984]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.9238795325112867, -0.38268343236508984],
+            [1.0432020734427272, -0.20750579408386077]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [1.0432020734427272, -0.20750579408386077],
+            [1.09, 0]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [1.09, 0],
+            [1.0432020734427272, 0.2075057940838607]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [1.0432020734427272, 0.2075057940838607],
+            [0.9238795325112867, 0.3826834323650898]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.9238795325112867, 0.3826834323650898],
+            [0.778555210193674, 0.5202139598921826]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.778555210193674, 0.5202139598921826],
+            [0.6434671708797584, 0.6434671708797582]
+          ],
+          "r": 0
+        }
+      ]
+    },
+    "f4_poly64_auto12": {
+      "id": "f4_poly64_auto12",
+      "kind": "union",
+      "normalize_area": true,
+      "primitives": [
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.7087352850976176, 0.5816440167915187],
+            [0.6434671708797584, 0.6434671708797582]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797584, 0.6434671708797582],
+            [0.5816440167915187, 0.7087352850976176]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.5816440167915187, 0.7087352850976176],
+            [0.5202139598921827, 0.778555210193674],
+            [0.455161121913113, 0.851546565261862],
+            [0.38268343236508984, 0.9238795325112867],
+            [0.300282519553388, 0.9898988048344032],
+            [0.20750579408386077, 1.0432020734427272],
+            [0.10616718301027986, 1.0779334986758222],
+            [0, 1.09],
+            [-0.10616718301027968, 1.0779334986758222],
+            [-0.2075057940838607, 1.0432020734427272],
+            [-0.300282519553388, 0.9898988048344031],
+            [-0.3826834323650898, 0.9238795325112867],
+            [-0.45516112191311286, 0.8515465652618621],
+            [-0.5202139598921826, 0.778555210193674],
+            [-0.5816440167915187, 0.7087352850976176]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.5816440167915187, 0.7087352850976176],
+            [-0.6434671708797582, 0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797582, 0.6434671708797584],
+            [-0.7087352850976176, 0.5816440167915187]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.7087352850976176, 0.5816440167915187],
+            [-0.778555210193674, 0.5202139598921827],
+            [-0.851546565261862, 0.455161121913113],
+            [-0.9238795325112867, 0.38268343236508984],
+            [-0.9898988048344032, 0.300282519553388],
+            [-1.0432020734427272, 0.20750579408386077],
+            [-1.0779334986758222, 0.10616718301027986],
+            [-1.09, 0],
+            [-1.0779334986758222, -0.10616718301027968],
+            [-1.0432020734427272, -0.2075057940838607],
+            [-0.9898988048344031, -0.300282519553388],
+            [-0.9238795325112867, -0.3826834323650898],
+            [-0.8515465652618621, -0.45516112191311286],
+            [-0.778555210193674, -0.5202139598921826],
+            [-0.7087352850976176, -0.5816440167915187]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.7087352850976176, -0.5816440167915187],
+            [-0.6434671708797584, -0.6434671708797582]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.6434671708797584, -0.6434671708797582],
+            [-0.5816440167915187, -0.7087352850976176]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [-0.5816440167915187, -0.7087352850976176],
+            [-0.5202139598921827, -0.778555210193674],
+            [-0.455161121913113, -0.851546565261862],
+            [-0.38268343236508984, -0.9238795325112867],
+            [-0.300282519553388, -0.9898988048344032],
+            [-0.20750579408386077, -1.0432020734427272],
+            [-0.10616718301027986, -1.0779334986758222],
+            [0, -1.09],
+            [0.10616718301027968, -1.0779334986758222],
+            [0.2075057940838607, -1.0432020734427272],
+            [0.300282519553388, -0.9898988048344031],
+            [0.3826834323650898, -0.9238795325112867],
+            [0.45516112191311286, -0.8515465652618621],
+            [0.5202139598921826, -0.778555210193674],
+            [0.5816440167915187, -0.7087352850976176]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.5816440167915187, -0.7087352850976176],
+            [0.6434671708797582, -0.6434671708797584]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.6434671708797582, -0.6434671708797584],
+            [0.7087352850976176, -0.5816440167915187]
+          ],
+          "r": 0
+        },
+        {
+          "kind": "poly",
+          "vertices": [
+            [0, 0],
+            [0.7087352850976176, -0.5816440167915187],
+            [0.778555210193674, -0.5202139598921827],
+            [0.851546565261862, -0.455161121913113],
+            [0.9238795325112867, -0.38268343236508984],
+            [0.9898988048344032, -0.300282519553388],
+            [1.0432020734427272, -0.20750579408386077],
+            [1.0779334986758222, -0.10616718301027986],
+            [1.09, 0],
+            [1.0779334986758222, 0.10616718301027968],
+            [1.0432020734427272, 0.2075057940838607],
+            [0.9898988048344031, 0.300282519553388],
+            [0.9238795325112867, 0.3826834323650898],
+            [0.8515465652618621, 0.45516112191311286],
+            [0.778555210193674, 0.5202139598921826],
+            [0.7087352850976176, 0.5816440167915187]
+          ],
+          "r": 0
+        }
+      ]
+    }
+  },
+  "pair_cases": [
+    {
+      "id": "f4_cvx_near_ov_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_cvx_cont",
+      "shape2": "f4_cvx_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.139695353489825, 0.24291745349436442, 0.37],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.1410623166193171,
+        "margin_lo": 9.098937198825206e-10
+      },
+      "note": "Convex 4th-harmonic rotated near-tangency overlap (1e-9)"
+    },
+    {
+      "id": "f4_cvx_near_dj_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_cvx_cont",
+      "shape2": "f4_cvx_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.139695355445887, 0.24291745391128425, 0.37],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.0929510921430022e-09,
+        "max_f_hi": -3.63743416742496e-10,
+        "best_phi": 0.1410623166193171
+      },
+      "note": "Convex 4th-harmonic rotated near-tangency disjoint (1e-9)"
+    },
+    {
+      "id": "f4_cvx_near_ov_1e11",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_cvx_cont",
+      "shape2": "f4_cvx_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1396953544580757, 0.24291745370073972, 0.37],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.14107030610258733,
+        "margin_lo": 6.20582720118885e-12
+      },
+      "note": "Convex 4th-harmonic extreme near-tangency overlap (1e-11)"
+    },
+    {
+      "id": "f4_cvx_near_dj_1e11",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_cvx_cont",
+      "shape2": "f4_cvx_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1396953544776365, 0.24291745370490891, 0.37],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.346005845049561e-11,
+        "max_f_hi": -2.0592820445699374e-12,
+        "best_phi": 0.14107430084422246
+      },
+      "note": "Convex 4th-harmonic extreme near-tangency disjoint (1e-11)"
+    },
+    {
+      "id": "f4_conc_tip_ov_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2274502160178042, 0.0, 0.0],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_center_ray",
+        "witness_phi": 0.0,
+        "margin_lo": 1.0000001937626735e-09
+      },
+      "note": "Concave f4 tip-to-tip overlap (1e-9)"
+    },
+    {
+      "id": "f4_conc_tip_dj_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2274502180178044, 0.0, 0.0],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_outer_disk",
+        "max_f_hi": -9.051304150631267e-10
+      },
+      "note": "Concave f4 tip-to-tip disjoint (1e-9)"
+    },
+    {
+      "id": "f4_conc_tip_subfp64_ov_1e16",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2274502170178043, 0.0, 0.0],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_center_ray",
+        "witness_phi": 0.0,
+        "margin_lo": 1.1102230246251565e-16
+      },
+      "note": "Sub-fp64 tip overlap (1.11e-16 from binary64 rounding of d_tip): FLINT/Arb 256-bit proves Overlap; binary64 C++ honestly returns Undecided (never Disjoint)",
+      "fp64_may_be_undecided": true
+    },
+    {
+      "id": "f4_dyadic_true_exact_tangent",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_dyadic_exact",
+      "shape2": "f4_dyadic_exact",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [2.25, 0.0, 0.0],
+      "expected_verdict": "Undecided",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Undecided",
+        "stage": "arb_bnb_tangent",
+        "max_f_lo": -1.3103344300061502e-70,
+        "max_f_hi": 1.9310004592951278e-70,
+        "best_phi": 6.283185307179586
+      },
+      "note": "Exact mathematical tangency to infinite precision (r(0)=9/8, D=9/4, f_max==0): BOTH FLINT/Arb 256-bit and binary64 C++ return Undecided"
+    },
+    {
+      "id": "f4_conc_notch_ov_1e8",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.126101106530096, 0.0, 0.7853981633974483],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_center_ray",
+        "witness_phi": 0.0,
+        "margin_lo": 9.999999717180685e-09
+      },
+      "note": "Concave f4 lobe tip inside narrow notch: overlap (1e-8)"
+    },
+    {
+      "id": "f4_conc_notch_dj_1e8",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.126101126530096, 0.0, 0.7853981633974483],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.2035205246635238e-08,
+        "max_f_hi": -2.5304491473796728e-09,
+        "best_phi": 6.283121391313425
+      },
+      "note": "Concave f4 lobe tip inside narrow notch: disjoint (1e-8)"
+    },
+    {
+      "id": "f4_conc_notch_ov_1e11",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.126101116520096, 0.0, 0.7853981633974483],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_center_ray",
+        "witness_phi": 0.0,
+        "margin_lo": 9.999778782798785e-12
+      },
+      "note": "Concave f4 lobe tip inside narrow notch: overlap (1e-11)"
+    },
+    {
+      "id": "f4_conc_notch_dj_1e11",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.126101116540096, 0.0, 0.7853981633974483],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.1987727739947456e-11,
+        "max_f_hi": -2.6978245948703026e-12,
+        "best_phi": 6.283183309808769
+      },
+      "note": "Concave f4 lobe tip inside narrow notch: disjoint (1e-11)"
+    },
+    {
+      "id": "f4_conc_oblique_ov_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.13],
+      "q2": [1.089426500574911, 0.5128807823708709, 0.61],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.17602429540987732,
+        "margin_lo": 9.926849693895483e-10
+      },
+      "note": "Concave f4 oblique rotated grazing overlap (1e-9)"
+    },
+    {
+      "id": "f4_conc_oblique_dj_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.13],
+      "q2": [1.0894265023844145, 0.5128807832227499, 0.61],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.0033670647188058e-09,
+        "max_f_hi": -7.267316310818633e-10,
+        "best_phi": 0.17602429540987732
+      },
+      "note": "Concave f4 oblique rotated grazing disjoint (1e-9)"
+    },
+    {
+      "id": "contain_concentric",
+      "domain": "continuous_polar_fourier",
+      "shape1": "big_cont",
+      "shape2": "small_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [0.0, 0.0, 0.5],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_inner_disk",
+        "margin_lo": 2.1147992579449597
+      },
+      "note": "Concentric containment (boundaries never intersect)"
+    },
+    {
+      "id": "contain_offcenter_big_small",
+      "domain": "continuous_polar_fourier",
+      "shape1": "big_cont",
+      "shape2": "small_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [0.9, 0.2, 0.3],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_inner_disk",
+        "margin_lo": 1.1928448122147612
+      },
+      "note": "Off-center containment: c2 inside big, c1 outside small"
+    },
+    {
+      "id": "contain_offcenter_swapped",
+      "domain": "continuous_polar_fourier",
+      "shape1": "small_cont",
+      "shape2": "big_cont",
+      "q1": [0.9, 0.2, 0.3],
+      "q2": [0.0, 0.0, 0.0],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_inner_disk",
+        "margin_lo": 1.1928448122147612
+      },
+      "note": "Swapped off-center containment: c1 inside big, c2 outside small"
+    },
+    {
+      "id": "singularity_c2_on_boundary",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [0.5518863165383077, 0.1767843668633616, 0.42],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_inner_disk",
+        "margin_lo": 0.44524255204754604
+      },
+      "note": "Center c2 lies on boundary of P1 (atan2(0,0) singularity): strictly overlaps"
+    },
+    {
+      "id": "f4_conc_tip_subfp64_gap_5e15",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2274502170178094, 0.0, 0.0],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.0545906176085455e-14,
+        "max_f_hi": -7.625507536679555e-16,
+        "best_phi": 6.241783804873215e-08
+      },
+      "note": "Sub-fp64 gap (5e-15): FLINT/Arb 256-bit proves Disjoint; binary64 C++ honestly returns Undecided (never Overlap)",
+      "fp64_may_be_undecided": true
+    },
+    {
+      "id": "large_coord_sterbenz_disjoint",
+      "domain": "continuous_polar_fourier",
+      "shape1": "tiny_disk_cont",
+      "shape2": "tiny_disk_cont",
+      "q1": [10000000000.0, 0.0, 0.3],
+      "q2": [10000000000.000006, 0.0, 0.3],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_outer_disk",
+        "max_f_hi": -3.7220458984375e-06
+      },
+      "note": "Large coordinates (1e10) with exact 3-ulp separation > 2*r_min: Sterbenz preserves exact Disjoint"
+    },
+    {
+      "id": "hf16_interlock_ov_1e7",
+      "domain": "continuous_polar_fourier",
+      "shape1": "hf16_cont",
+      "shape2": "hf16_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1694094285804468, 0.20073710632592195, 0.23],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.07209709703062514,
+        "margin_lo": 7.48006752656616e-08
+      },
+      "note": "High-frequency K=16 interlocking lobes overlap (1e-7)"
+    },
+    {
+      "id": "hf16_interlock_dj_1e7",
+      "domain": "continuous_polar_fourier",
+      "shape1": "hf16_cont",
+      "shape2": "hf16_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1694096256974003, 0.2007371401623918, 0.23],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.0568676544521189e-07,
+        "max_f_hi": -2.717291466857219e-08,
+        "best_phi": 0.0720118758757426
+      },
+      "note": "High-frequency K=16 interlocking lobes disjoint (1e-7)"
+    },
+    {
+      "id": "hf16_interlock_ov_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "hf16_cont",
+      "shape2": "hf16_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1694095261533388, 0.20073712307497452, 0.23],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.07205448645318387,
+        "margin_lo": 8.79419614881398e-10
+      },
+      "note": "High-frequency K=16 extreme overlap (1e-9)"
+    },
+    {
+      "id": "hf16_interlock_dj_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "hf16_cont",
+      "shape2": "hf16_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.1694095281245085, 0.20073712341333924, 0.23],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -9.56222991827196e-10,
+        "max_f_hi": -3.0851765937224814e-10,
+        "best_phi": 0.07205448645318387
+      },
+      "note": "High-frequency K=16 extreme disjoint (1e-9)"
+    },
+    {
+      "id": "mixed_asym_ov_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "mixed_asym_cont",
+      "shape2": "mixed_asym_cont",
+      "q1": [0.0, 0.0, 0.25],
+      "q2": [0.843545597851328, 0.9223605238843808, 1.17],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_bnb_overlap",
+        "witness_phi": 0.47394527842852435,
+        "margin_lo": 7.332197215965445e-10
+      },
+      "note": "Mixed asymmetric k=2,3,5 oblique overlap (1e-9; polar origin frame)"
+    },
+    {
+      "id": "mixed_asym_dj_1e9",
+      "domain": "continuous_polar_fourier",
+      "shape1": "mixed_asym_cont",
+      "shape2": "mixed_asym_cont",
+      "q1": [0.0, 0.0, 0.25],
+      "q2": [0.8435455992010796, 0.9223605253602437, 1.17],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -1.2457715927945364e-09,
+        "max_f_hi": -1.3351665205965665e-10,
+        "best_phi": 0.47394527842852435
+      },
+      "note": "Mixed asymmetric k=2,3,5 oblique disjoint (1e-9; polar origin frame)"
+    },
+    {
+      "id": "sep_cont_ov_poly32_dj__continuous",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2216965586660449, 0.027230838098429827, 0.1356775327269092],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Overlap",
+        "stage": "arb_center_ray",
+        "witness_phi": 0.022285672886402597,
+        "margin_lo": 0.00012528882471964732
+      },
+      "note": "Proves continuous f4 (Overlap) != 32-gon (Disjoint); 64-gon gives Overlap"
+    },
+    {
+      "id": "sep_cont_ov_poly32_dj__f4_poly32_auto4",
+      "domain": "polygon_union",
+      "shape1": "f4_poly32_auto4",
+      "shape2": "f4_poly32_auto4",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2216965586660449, 0.027230838098429827, 0.1356775327269092],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_exact_SAT",
+      "evidence": {
+        "arb_sat_verdict": "Disjoint",
+        "continuous_f4_verdict": "Overlap"
+      },
+      "note": "Exact polygon verdict (4-piece and 32-fan identical; opposite to continuous f4!)"
+    },
+    {
+      "id": "sep_cont_ov_poly32_dj__f4_poly32_fan32",
+      "domain": "polygon_union",
+      "shape1": "f4_poly32_fan32",
+      "shape2": "f4_poly32_fan32",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.2216965586660449, 0.027230838098429827, 0.1356775327269092],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_exact_SAT",
+      "evidence": {
+        "arb_sat_verdict": "Disjoint",
+        "continuous_f4_verdict": "Overlap"
+      },
+      "note": "Exact polygon verdict (4-piece and 32-fan identical; opposite to continuous f4!)"
+    },
+    {
+      "id": "sep_cont_dj_poly32_ov__continuous",
+      "domain": "continuous_polar_fourier",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.19924611919424, 0.14516454662745476, 0.43020184400095224],
+      "expected_verdict": "Disjoint",
+      "proof_method": "FLINT/Arb_256bit_ball_interval_BnB",
+      "evidence": {
+        "verdict": "Disjoint",
+        "stage": "arb_bnb_disjoint",
+        "max_f_lo": -0.003341872113946738,
+        "max_f_hi": -0.001965179772234843,
+        "best_phi": 6.217735460229799
+      },
+      "note": "Proves continuous f4 (Disjoint) != 32-gon (Overlap); 64-gon gives Disjoint"
+    },
+    {
+      "id": "sep_cont_dj_poly32_ov__f4_poly32_auto4",
+      "domain": "polygon_union",
+      "shape1": "f4_poly32_auto4",
+      "shape2": "f4_poly32_auto4",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.19924611919424, 0.14516454662745476, 0.43020184400095224],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_exact_SAT",
+      "evidence": {
+        "arb_sat_verdict": "Overlap",
+        "continuous_f4_verdict": "Disjoint"
+      },
+      "note": "Exact polygon verdict (4-piece and 32-fan identical; opposite to continuous f4!)"
+    },
+    {
+      "id": "sep_cont_dj_poly32_ov__f4_poly32_fan32",
+      "domain": "polygon_union",
+      "shape1": "f4_poly32_fan32",
+      "shape2": "f4_poly32_fan32",
+      "q1": [0.0, 0.0, 0.0],
+      "q2": [1.19924611919424, 0.14516454662745476, 0.43020184400095224],
+      "expected_verdict": "Overlap",
+      "proof_method": "FLINT/Arb_256bit_exact_SAT",
+      "evidence": {
+        "arb_sat_verdict": "Overlap",
+        "continuous_f4_verdict": "Disjoint"
+      },
+      "note": "Exact polygon verdict (4-piece and 32-fan identical; opposite to continuous f4!)"
+    }
+  ],
+  "voxel_cases": [
+    {
+      "id": "f4_conc_voxel_blocked_witness",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "x2_iv": [0.89, 0.95],
+      "y2_iv": [0.12, 0.18],
+      "t2_iv": [0.36, 0.44],
+      "expected_blocked": true,
+      "proof_method": "FLINT/Arb_256bit_3D_witness_ball",
+      "evidence": {
+        "witness_p1_local": [0.5956336861573939, 0.09711418796044465],
+        "arb_min_margin_lo": 0.20260188965237214
+      },
+      "note": "Certified blocked across entire 3D pose box by fixed witness in int(P1)"
+    },
+    {
+      "id": "f4_conc_voxel_straddling_unblocked",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "x2_iv": [1.2074502170178043, 1.2474502170178043],
+      "y2_iv": [-0.02, 0.02],
+      "t2_iv": [-0.02, 0.02],
+      "expected_blocked": false,
+      "proof_method": "FLINT/Arb_256bit_disjoint_counterexample",
+      "evidence": {
+        "counterexample_q2": [1.2474502170178043, 0.0, 0.0],
+        "arb_proof": {
+          "verdict": "Disjoint",
+          "stage": "arb_outer_disk",
+          "max_f_hi": -0.01999999990513035
+        }
+      },
+      "note": "Straddles contact boundary -> MUST NOT be excluded"
+    },
+    {
+      "id": "f4_conc_voxel_inner_disk_full_2pi",
+      "shape1": "f4_conc_cont",
+      "shape2": "f4_conc_cont",
+      "q1": [0.0, 0.0, 0.0],
+      "x2_iv": [0.6, 0.7],
+      "y2_iv": [-0.1, 0.1],
+      "t2_iv": [0.0, 6.283185307179586],
+      "expected_blocked": true,
+      "proof_method": "FLINT/Arb_256bit_inner_disk",
+      "evidence": {
+        "arb_2rmin_minus_dmax_lo": 0.3176452347605154
+      },
+      "note": "Inner disk blocks ALL orientations [0, 2*pi] simultaneously"
+    }
+  ],
+  "symmetry_cases": [
+    {
+      "id": "f4_conc_poly32_exact_c4",
+      "shape_spec": {
+        "kind": "polar_fourier_polygon",
+        "r0": 1.0,
+        "modes": [
+          [4, 0.09, 0.0]
+        ],
+        "n_samples": 32
+      },
+      "expected_continuous_symmetry": 4,
+      "expected_dyadic_symmetry": 4,
+      "atlas_may_fold_to_rad": 1.5707963267948966,
+      "proof_method": "exact_bitwise_C4_rotation_and_exact_rational_decomposition",
+      "note": "Exact C4 symmetry preserved through 4-piece star-center decomposition (tol=0)."
+    },
+    {
+      "id": "f4_conc_pert_1e11_no_fold",
+      "shape_spec": {
+        "kind": "polar_fourier_polygon",
+        "r0": 1.0,
+        "modes": [
+          [4, 0.09, 0.0],
+          [1, 1e-11, 0.0]
+        ],
+        "n_samples": 32
+      },
+      "expected_continuous_symmetry": 1,
+      "expected_dyadic_symmetry": 1,
+      "atlas_may_fold_to_rad": 6.283185307179586,
+      "proof_method": "exact_nonzero_k1_breaks_symmetry",
+      "note": "Approximate C4 (1e-11 k=1 perturbation) MUST NOT be folded as exact symmetry."
+    },
+    {
+      "id": "c3_poly36_irrational_no_dyadic_fold",
+      "shape_spec": {
+        "kind": "polar_fourier_polygon",
+        "r0": 1.0,
+        "modes": [
+          [3, 0.14, 0.0]
+        ],
+        "n_samples": 36
+      },
+      "expected_continuous_symmetry": 3,
+      "expected_dyadic_symmetry": 1,
+      "atlas_may_fold_to_rad": 6.283185307179586,
+      "proof_method": "niven_irrational_cos_120deg_not_bitwise_invariant_in_f64",
+      "note": "Continuous curve is C3, but binary64 polygon cannot be bit-exact C3; Atlas keeps full 2*pi."
+    },
+    {
+      "id": "particles_core_5e10_zero_tol_exact",
+      "shape_spec": {
+        "kind": "polar_fourier_polygon",
+        "r0": 1.0,
+        "modes": [
+          [4, 0.04, 0.0],
+          [1, 5e-10, 0.0]
+        ],
+        "n_samples": 32
+      },
+      "expected_continuous_symmetry": 1,
+      "expected_dyadic_symmetry": 1,
+      "atlas_may_fold_to_rad": 6.283185307179586,
+      "particles_core_period_rad": 6.283185307179586,
+      "note": "particles core now enforces tol=0 exact symmetry on compiled ShapeDef; 5e-10 perturbation keeps full 2*pi and rejects explicit folding."
+    }
+  ]
+}

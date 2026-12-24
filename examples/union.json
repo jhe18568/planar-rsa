@@ -1,0 +1,33 @@
+{
+  "shapes": [
+    {
+      "id": "dimer",
+      "primitives": [
+        {
+          "kind": "disk",
+          "x": -0.6,
+          "y": 0.0,
+          "r": 1.0
+        },
+        {
+          "kind": "disk",
+          "x": 0.6,
+          "y": 0.0,
+          "r": 1.0
+        }
+      ],
+      "normalize_area": true
+    }
+  ],
+  "tasks": [
+    {
+      "label": "dimer",
+      "shape_id": "dimer",
+      "L": 16,
+      "seed": 7100,
+      "tau_prefill": 32,
+      "verify_overlap": true,
+      "voxel_finish": true
+    }
+  ]
+}
