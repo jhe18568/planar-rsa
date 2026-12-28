@@ -1,5 +1,6 @@
 """Exercise transitive .d edges after a build, without touching source files."""
 from pathlib import Path
+import os
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -7,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def expect(target, *args, dirty):
     rc = subprocess.run(["make", "--no-print-directory", "-q", *args, target],
-                        cwd=ROOT).returncode
+                        cwd=ROOT, env=dict(os.environ, MAKEFLAGS="")).returncode
     if rc != int(dirty):
         raise RuntimeError(f"unexpected make status {rc}: {args} {target}, expected {int(dirty)}")
 

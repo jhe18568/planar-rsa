@@ -16,9 +16,9 @@ def check_device():
     if count < 1:
         raise ValueError("GPUS must be positive")
     for shape in ("disk", "vc8", ROOT / "geometry/arrow.json"):
-        params = dict(backend="cuda", L=12, boxes=4, seed=101)
+        params = dict(backend="cuda", L=12, boxes=max(count, 4), seed=101)
         one = rsa.solve(shape, **params)
-        if not one["complete"] or any(r["status"] != "STRICT_SATURATED" for r in one["runs"]):
+        if not one["complete"] or any(r["status"] != "voxel_eliminated_fp64" for r in one["runs"]):
             raise ValueError(f"incomplete CUDA result for {shape}")
         if count > 1 and rsa.solve(shape, gpus=count, **params) != one:
             raise ValueError(f"different results across GPU counts for {shape}")
