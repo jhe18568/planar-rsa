@@ -17,6 +17,10 @@
 //   - Standard Atlas Stage 2 remains the default (VoxelStrategy::Standard) and the
 //     automatic fallback whenever certified-domain preconditions are not met.
 
+#include "detail/sampling.hpp"
+#include "detail/voxel_grid.hpp"
+#include "detail/event_time.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -29,9 +33,7 @@
 #include <utility>
 #include <vector>
 
-// Included inside `namespace nonconvex_rsa` in atlas.hpp after
-// VoxelStrategy, TorusCellList, SimTask, Voxel, SimResult, fill_delta_safe_array,
-// check_voxel_killed_by_list, and InitialVoxelGrid.
+namespace nonconvex_rsa {
 
 inline const char* voxel_strategy_name(VoxelStrategy s) noexcept {
     switch (s) {
@@ -982,3 +984,5 @@ inline void run_global_clock_dispatch(
     }
     throw std::runtime_error("run_global_clock_dispatch called with Standard strategy");
 }
+
+} // namespace nonconvex_rsa
