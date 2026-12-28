@@ -60,7 +60,7 @@ test-mock: bin/test_iv_math_cuda_mock
 test-device: gpu flint-verifier
 	$(MAKE) -C voxel voxel_strict
 	bin/preflight_cuda --device 0
-	REFERENCE_VOXEL="$(CURDIR)/voxel/voxel_strict" $(PYTHON) -B tests/test_cuda_replay.py
+	$(PYTHON) -B tests/test_cuda_replay.py
 
 clean:
 	rm -f $(depfiles)
