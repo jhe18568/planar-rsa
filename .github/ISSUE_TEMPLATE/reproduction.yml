@@ -1,0 +1,31 @@
+name: Reproduction or application
+description: Report a repeated calculation, a discrepancy, or an application of Planar RSA.
+body:
+  - type: input
+    id: revision
+    attributes:
+      label: Source revision
+      description: Paste the commit from git rev-parse HEAD or the release tag.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Give the OS, compiler, CPU, worker count and any GPU models, driver and CUDA versions.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Calculation
+      description: Include the commands, geometry, box length, seeds and any changes to the source.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Observations
+      description: Include the stopping condition, accepted counts, any mismatch, and a public result file or publication if available. Omit private data.
+    validations:
+      required: true

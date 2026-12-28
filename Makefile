@@ -95,9 +95,9 @@ check-arb: build/particles
 build/replay: benchmarks/replay.cpp | build
 	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -o $@
 benchmark: build/replay build/particles build/atlas
-	$(PYTHON) benchmarks/run.py
+	$(PYTHON) benchmarks/run.py --boxes 128
 benchmark-check: build/replay build/particles build/atlas
-	$(PYTHON) benchmarks/run.py --quick
+	$(PYTHON) benchmarks/run.py --quick --output build/benchmark-smoke.json
 aperture: build/aperture
 	$(PYTHON) -B -m pytest -q -p no:cacheprovider tests/test_aperture.py
 barrier:
