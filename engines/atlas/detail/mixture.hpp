@@ -2,6 +2,7 @@
 
 // Run pure and mixed tasks with coupled random streams.
 
+#include "../../common/periodic_pairs.hpp"
 #include "mixture_cover.hpp"
 #include "sampling.hpp"
 #include "event_time.hpp"
@@ -439,7 +440,7 @@ inline SimResult run_racemic_task(const UnionShape& shL, const UnionShape& shR, 
         }
     }
 
-    // Exhaustive periodic zero-overlap verification (homo + heterochiral)
+    // Periodic overlap audit (homo + heterochiral)
     if (task.verify_overlap) {
         int ov = 0;
         double max_pd = -1e9;
@@ -447,19 +448,16 @@ inline SimResult run_racemic_task(const UnionShape& shL, const UnionShape& shR, 
         const double rmax2_sq = 4.0 * rmax_eff * rmax_eff;
         const bool extreme = shL.extreme_scale || shR.extreme_scale;
         if (grid.use_grid) {
-            for (int i = 0; i < n; ++i) {
-                const auto& a = placed[i];
-                for (int j = i + 1; j < n; ++j) {
-                    const auto& b = placed[j];
+            planar_rsa::detail::periodic_candidates(placed, L, extreme ? 0.0 : rmax2_sq,
+                [&](const auto& a, const auto& b) {
                     const double dx = grid.min_img(b.x, a.x), dy = grid.min_img(b.y, a.y);
-                    if (!extreme && dx * dx + dy * dy >= rmax2_sq) continue;
+                    if (!extreme && dx * dx + dy * dy >= rmax2_sq) return;
                     const double pd = shapes_max_pd_hetero(*shapes[a.species], a.rot_tpl, *shapes[b.species], b,
                                                            {{dx, dy}, {a.x, a.y}, &b, L});
                     if (audit_overlap_hetero(*shapes[a.species], a.rot_tpl, *shapes[b.species], b,
                                              {{dx, dy}, {a.x, a.y}, &b, L}, pd)) ++ov;
                     if (pd > max_pd) max_pd = pd;
-                }
-            }
+                });
         } else {
             const int plim = grid.periodic_lim;
             for (int i = 0; i < n; ++i) {

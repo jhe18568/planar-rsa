@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../common/periodic_pairs.hpp"
 #include "sampling.hpp"
 #include "voxel_grid.hpp"
 
@@ -430,25 +431,22 @@ static SimResult run_single_task(const KeyholeShape& sh, const SimTask& task) {
         }
     }
 
-    // Stage 3: Exhaustive Exact Periodic Pairwise Zero-Overlap Audit (80-bit long double displacement!)
+    // Stage 3: Periodic overlap audit with long double displacements
     if (task.verify_overlap) {
         int ov = 0;
         double max_pd = -1e9;
         const int n = static_cast<int>(placed.size());
         const double rmax2_sq = sh.r_pair_safe2;
         if (grid.use_grid) {
-            for (int i = 0; i < n; ++i) {
-                const auto& a = placed[i];
-                for (int j = i + 1; j < n; ++j) {
-                    const auto& b = placed[j];
+            planar_rsa::detail::periodic_candidates(placed, L, rmax2_sq,
+                [&](const auto& a, const auto& b) {
                     const Vec2 shift{grid.min_img(b.x, a.x), grid.min_img(b.y, a.y)};
-                    if (norm2(shift) > rmax2_sq) continue;
+                    if (norm2(shift) > rmax2_sq) return;
                     const Vec2L shift_ld{grid.min_img_ld(b.x, a.x), grid.min_img_ld(b.y, a.y)};
                     const double pd = shapes_max_pd(sh, a.pose, b.pose, shift, &shift_ld);
                     if (shapes_strictly_overlap(sh, a.pose, b.pose, shift, &shift_ld)) ++ov;
                     if (pd > max_pd) max_pd = pd;
-                }
-            }
+                });
         } else {
             const int plim = grid.periodic_lim;
             for (int i = 0; i < n; ++i) {

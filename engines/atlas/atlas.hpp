@@ -37,7 +37,7 @@
 //       * "voxel_incomplete"      iff voxel_finish && surviving_voxels > 0
 //       * "rejection_stall"       iff !voxel_finish
 //   - Strict separation of gross_proposals_per_sec vs accepted_moves_per_sec.
-//   - Exhaustive post-run exact pairwise overlap audit (overlap_pairs == 0).
+//   - Post-run periodic pairwise overlap audit (overlap_pairs == 0).
 
 #include "detail/limits.hpp"
 #include "detail/json.hpp"

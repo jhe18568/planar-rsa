@@ -76,6 +76,16 @@ inline bool invoke_voxel_killed(
     return killed;
 }
 
+// The cell list also accepts a distance-only predicate for exact disks.
+struct DiskContact {
+    double diameter2;
+
+    PairVerdict collide_pair(double dx, double dy, double, double, double,
+                             double, double, double) const noexcept {
+        return dx * dx + dy * dy < diameter2 ? PairVerdict::Overlap : PairVerdict::Disjoint;
+    }
+};
+
 // Zero-overhead geometry adapter for native ShapeDef (ArcBody & Ellipse).
 struct ShapeDefGeom {
     const ShapeDef& sh;

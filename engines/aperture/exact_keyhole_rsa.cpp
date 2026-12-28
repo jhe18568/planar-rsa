@@ -13,7 +13,7 @@
 //   - Independent per-task SplitMix64 + xoshiro256** PRNG streams (CRN-exact across q / w).
 //   - 100% conservative 3D voxel elimination (never eliminates a valid non-overlapping pose).
 //   - Exact continuous-time Poisson clock (unit intensity dx dy dtheta/(2pi) dtau).
-//   - Exhaustive post-run exact periodic pairwise overlap audit (overlap_pairs == 0).
+//   - Post-run periodic pairwise overlap audit (overlap_pairs == 0).
 //   - Strict endpoint labeling: "voxel_eliminated_fp64" iff voxel_finish && surviving_voxels == 0.
 
 #include "detail/limits.hpp"

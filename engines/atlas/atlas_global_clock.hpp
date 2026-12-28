@@ -7,7 +7,7 @@
 //     immediate commit on feasible point (no local blocks, no candidate queue,
 //     no speculative recheck, no post-sorting).
 //   - All point tests, rotated templates, movement bounds, Stage 1 prefill,
-//     kinetic quantiles, and Stage 3 all-pair exact overlap audit stay on the
+//     kinetic quantiles, and Stage 3 periodic overlap audit stay on the
 //     host Atlas core.
 //   - All added elimination checks (SupportScan convex-difference horizontal
 //     bands, BallCover full-angle inscribed-ball paint, chord-eroded angular

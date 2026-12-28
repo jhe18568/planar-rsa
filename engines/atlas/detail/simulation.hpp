@@ -2,6 +2,7 @@
 
 // Run prefill, the selected voxel strategy and the final overlap audit.
 
+#include "../../common/periodic_pairs.hpp"
 #include "sampling.hpp"
 #include "voxel_grid.hpp"
 #include "event_time.hpp"
@@ -459,7 +460,7 @@ inline SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
     }
 
     // ------------------------------------------------------------------------
-    // Stage 3: Exhaustive Exact Periodic Zero-Overlap Verification
+    // Stage 3: Periodic overlap audit
     // ------------------------------------------------------------------------
     if (task.verify_overlap) {
         int ov = 0;
@@ -467,18 +468,15 @@ inline SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
         const int n = static_cast<int>(placed.size());
         const double rmax2_sq = 4.0 * sh.r_max * sh.r_max;
         if (grid.use_grid) {
-            for (int i = 0; i < n; ++i) {
-                const auto& a = placed[i];
-                for (int j = i + 1; j < n; ++j) {
-                    const auto& b = placed[j];
+            planar_rsa::detail::periodic_candidates(placed, L, sh.extreme_scale ? 0.0 : rmax2_sq,
+                [&](const auto& a, const auto& b) {
                     double dx = grid.min_img(b.x, a.x);
                     double dy = grid.min_img(b.y, a.y);
-                    if (!sh.extreme_scale && dx * dx + dy * dy >= rmax2_sq) continue;
+                    if (!sh.extreme_scale && dx * dx + dy * dy >= rmax2_sq) return;
                     double pd = shapes_max_pd(sh,a.rot_tpl,b,{{dx,dy},{a.x,a.y},&b,L});
                     if (audit_overlap(sh,a.rot_tpl,b,{{dx,dy}, {a.x,a.y}, &b, L},pd)) ++ov;
                     if (pd > max_pd) max_pd = pd;
-                }
-            }
+                });
         } else {
             const int plim = grid.periodic_lim;
             for (int i = 0; i < n; ++i) {

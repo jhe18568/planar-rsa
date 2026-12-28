@@ -47,11 +47,14 @@ native-examples: build/native_direct_core build/native_from_function build/fouri
 	./build/native_direct_core
 	./build/native_from_function
 	./build/fourier_collision_demo
+build/test_periodic_pairs: tests/test_periodic_pairs.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -o $@
 build/test_event_clock: tests/test_event_clock.cpp | build
 	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -o $@
 build/test_certificate_layout: tests/test_certificate_layout.cpp | build
 	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -o $@
-native-check: all native-examples build/test_native_cpp build/test_event_clock build/test_certificate_layout
+native-check: all native-examples build/test_native_cpp build/test_event_clock build/test_periodic_pairs build/test_certificate_layout
+	./build/test_periodic_pairs
 	./build/test_certificate_layout
 	./build/test_event_clock
 	./build/test_native_cpp
@@ -114,5 +117,5 @@ PROGRAMS := build/particles build/unions build/atlas build/aperture build/chiral
     build/test_native_cpp build/test_fourier_collision build/test_continuous_rsa \
     build/test_native_voxel build/naive_serial_rsa build/test_naive_reference \
     build/global_clock_verify build/global_clock_cold build/test_event_clock \
-    build/test_certificate_layout build/replay
+    build/test_certificate_layout build/test_periodic_pairs build/replay
 include mk/dependencies.mk

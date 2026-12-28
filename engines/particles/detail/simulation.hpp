@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../common/periodic_pairs.hpp"
 #include "sampling.hpp"
 #include "voxel.hpp"
 
@@ -17,8 +18,9 @@ namespace sphero_rsa {
 // ============================================================================
 // Single Reusable Pure-RSA Monte Carlo + 3D Voxel-Elimination Engine
 // ============================================================================
-template <class Geom, class Observer = NoopObserver>
-inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&& obs = NoopObserver{}) {
+namespace detail {
+template <bool radial, class Geom, class Observer>
+inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& obs) {
     constexpr bool kObserve = !std::is_same_v<std::decay_t<Observer>, NoopObserver>;
     auto t_start = std::chrono::steady_clock::now();
     SimResult res;
@@ -43,6 +45,22 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
     TorusCellList grid;
     grid.init(L, r_max, est_n);
 
+    // For a native disk with equal inner/outer bounds, the two distance
+    // branches of shapes_overlap exhaust all cases. Keep the sampled angle,
+    // but materialize sin/cos only for accepted poses. The grid still visits
+    // neighbors in its usual order, including the small-box image checks.
+    auto evaluate = [&](double x, double y, double th, double& ct, double& st) {
+        if constexpr (radial) {
+            const DiskContact disk{(2 * r_max) * (2 * r_max)};
+            const TrialEval ev = grid.evaluate_trial(disk, placed, x, y, th, 1.0, 0.0);
+            if (ev.verdict == PairVerdict::Overlap) return ev;
+        }
+        ct = std::cos(th);
+        st = std::sin(th);
+        if constexpr (radial) return TrialEval{PairVerdict::Disjoint, -1};
+        return grid.evaluate_trial(geom, placed, x, y, th, ct, st);
+    };
+
     // Prepare sorted tau milestones
     std::vector<double> miles = task.tau_milestones;
     std::sort(miles.begin(), miles.end());
@@ -59,10 +77,9 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
         double x = rng.uniform01() * L;
         double y = rng.uniform01() * L;
         double th = rng.uniform01() * theta_per;
-        double ct = std::cos(th);
-        double st = std::sin(th);
+        double ct = 1.0, st = 0.0;
 
-        const TrialEval ev = grid.evaluate_trial(geom, placed, x, y, th, ct, st);
+        const TrialEval ev = evaluate(x, y, th, ct, st);
         if (ev.verdict == PairVerdict::Undecided) {
             if constexpr (kObserve) obs.on_stage1_trial(props, x, y, th, ev.verdict, -1, -1);
             ++res.undecided_trials;
@@ -232,12 +249,11 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
                 if (x < 0.0) x += L; else if (x >= L) x -= L;
                 if (y < 0.0) y += L; else if (y >= L) y -= L;
                 if (th < 0.0) th += theta_per; else if (th >= theta_per) th -= theta_per;
-                double ct = std::cos(th);
-                double st = std::sin(th);
+                double ct = 1.0, st = 0.0;
                 const uint64_t cur_vox_prop = vox_props;
                 ++vox_props;
 
-                const TrialEval ev = grid.evaluate_trial(geom, placed, x, y, th, ct, st);
+                const TrialEval ev = evaluate(x, y, th, ct, st);
                 if (ev.verdict == PairVerdict::Undecided) {
                     if constexpr (kObserve) {
                         obs.on_stage2_trial(
@@ -531,7 +547,7 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
     }
 
     // ------------------------------------------------------------------------
-    // Stage 3: Exact O(N^2) Periodic Zero-Overlap Verification (same geometry!)
+    // Stage 3: Periodic overlap audit using the original pair predicate
     // ------------------------------------------------------------------------
     if (task.verify_overlap) {
         int ov = 0;
@@ -542,19 +558,16 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
         const int plim = grid.use_grid ? 0 : grid.periodic_lim;
 
         if (grid.use_grid) {
-            for (int i = 0; i < n; ++i) {
-                const auto& a = placed[i];
-                for (int j = i + 1; j < n; ++j) {
-                    const auto& b = placed[j];
+            planar_rsa::detail::periodic_candidates(placed, L, rmax2_sq,
+                [&](const auto& a, const auto& b) {
                     double dx = grid.min_img(b.x - a.x);
                     double dy = grid.min_img(b.y - a.y);
-                    if (dx * dx + dy * dy >= rmax2_sq) continue;
+                    if (dx * dx + dy * dy >= rmax2_sq) return;
                     const PairAuditResult ar = geom.audit_pair(dx, dy, a.theta, a.ct, a.st, b.theta, b.ct, b.st);
                     if (ar.verdict == PairVerdict::Overlap) ++ov;
                     else if (ar.verdict == PairVerdict::Undecided) ++und;
                     if (ar.metric > max_pd) max_pd = ar.metric;
-                }
-            }
+                });
         } else {
             for (int i = 0; i < n; ++i) {
                 const auto& a = placed[i];
@@ -590,6 +603,19 @@ inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&
     auto t_end = std::chrono::steady_clock::now();
     res.total_wall_s = std::chrono::duration<double>(t_end - t_start).count();
     return res;
+}
+
+} // namespace detail
+
+// Dispatch once per simulation, outside the trial loops. Custom geometry
+// adapters retain all three collision outcomes, including Undecided.
+template <class Geom, class Observer = NoopObserver>
+inline SimResult run_rsa_engine(const Geom& geom, const SimTask& task, Observer&& obs = NoopObserver{}) {
+    if constexpr (std::is_same_v<Geom, ShapeDefGeom>) {
+        if (geom.is_centered_disk() && geom.r_in() == geom.r_max())
+            return detail::run_engine<true>(geom, task, std::forward<Observer>(obs));
+    }
+    return detail::run_engine<false>(geom, task, std::forward<Observer>(obs));
 }
 
 inline SimResult run_single_task(const ShapeDef& sh, const SimTask& task) {
