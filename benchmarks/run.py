@@ -141,6 +141,8 @@ def main():
     parser.add_argument("--gpus", type=int, metavar="N", help="compare 1 and N CUDA devices")
     parser.add_argument("--output", type=Path, default=Path("build/benchmark.json"))
     parser.add_argument("--boxes", type=int, help="override number of independent boxes per batch")
+    parser.add_argument("--shape", choices=("disk", "arrow", "vc8"), help="restrict complete boxes")
+    parser.add_argument("--L", type=int, choices=(12, 16, 32), help="restrict the box side")
     args = parser.parse_args()
     cpu = next((s.split(":", 1)[1].strip() for s in Path("/proc/cpuinfo").read_text().splitlines()
                 if s.startswith("model name")), platform.machine())
@@ -172,8 +174,10 @@ def main():
         if args.boxes < max(size for _, size in methods):
             parser.error("need at least one box per worker or device")
         n = args.boxes
-    for shape in ("disk", "arrow", "vc8"):
-        for side in ((12,) if args.quick else (16, 32)):
+    shapes = (args.shape,) if args.shape else ("disk", "arrow", "vc8")
+    sides = (args.L,) if args.L else ((12,) if args.quick else (16, 32))
+    for shape in shapes:
+        for side in sides:
             group(rows, "boxes", shape, side, n, methods, repeats)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
