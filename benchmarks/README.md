@@ -2,11 +2,36 @@
 
 These measurements cover two different calculations. A fixed sequence of proposals tests individual acceptance decisions. Complete periodic boxes measure the cost of reaching the solver's stopping condition.
 
-## Complete boxes
+## Adaptive CPU sampling
+
+The standard and adaptive CPU paths below use the same particle definitions and periodic box sizes. A seed fixes a trajectory within a sampling method. Different methods can use the same random words for different operations. The benchmark checks every box for completion and overlaps, compares the counts across repeats of each method, and checks that enabling the Poisson clock leaves adaptive counts unchanged.
+
+The table reports milliseconds per box on an AMD Ryzen 9 9950X. Each invocation runs 16 independent boxes with seeds 1200–1215 on one logical CPU. Two runs of three passes each rotate the order of the three methods. The same seeds are reused for timing. The entries are medians of all six batch times divided by 16. Peak resident memory is the maximum across passes. Timing includes process startup, simulation, overlap checks and JSON output. Compilation and separate saturation audits are outside the timer. The host was shared, so small timing differences may reflect load.
+
+| Particle | L | Standard (ms) | Adaptive (ms) | Adaptive with clock (ms) | Standard / adaptive | Peak MiB (standard / adaptive) |
+|---|---:|---:|---:|---:|---:|---:|
+| Disk | 256 | 575.60 | 27.93 | 46.13 | 20.61× | 7.04 / 13.07 |
+| Square | 32 | 213.97 | 126.97 | 119.13 | 1.69× | 12.96 / 11.13 |
+| Ellipse (1.85) | 32 | 81.48 | 64.73 | 75.87 | 1.26× | 5.91 / 12.98 |
+| VC8 | 32 | 200.47 | 182.14 | 170.17 | 1.10× | 5.78 / 12.96 |
+| Concave arrow | 32 | 231.26 | 107.02 | 136.37 | 2.16× | 7.97 / 13.71 |
+| Threefold Fourier curve | 12 | 461.81 | 341.74 | 333.40 | 1.35× | 5.25 / 6.50 |
+
+The Fourier case uses $r(\varphi)=1+0.18\cos(3\varphi)$, normalized to unit area. The [first run](results/adaptive-9950x.json) and the [repeat](results/adaptive-9950x-repeat.json) include per-seed counts, timings, compiler details, the source commit and binary hashes. To reproduce the measurements from a clean checkout, install the [build prerequisites](../USAGE.md#verification) and GNU time, then run
+
+```sh
+make -j3 build/particles build/atlas build/general_rf
+python3 benchmarks/run.py --adaptive --boxes 16 --output build/adaptive.json
+python3 benchmarks/compare.py benchmarks/results/adaptive-9950x.json build/adaptive.json
+```
+
+Use `--quick` for a small smoke test. For the same CPU placement as the two reports on this machine, prefix the measurement command with `taskset -c 4` or `taskset -c 14`. Choose an available logical CPU on other systems.
+
+## Standard complete boxes
 
 Each particle has unit area. Each batch starts with empty boxes and uses consecutive seeds beginning at 1200. The geometries are the unit-area disk, the [concave arrow](../geometry/arrow.json) and the [VC8 arc spline](../geometry/vc8.json). Times are medians of three separate runs of each batch. The wall time includes process startup, input, simulation, overlap checks and output. Builds and the Python driver are outside the timer.
 
-All runs in these tables require zero overlapping pairs, zero remaining cells and an endpoint of `voxel_eliminated_fp64`. The separate `--strict-cert` tests check finite-box saturation certificates. Worker and device comparisons require identical accepted counts for each seed within a backend. The CPU and CUDA implementations can use different proposal sequences.
+All runs in the standard CPU and CUDA tables require zero overlapping pairs, zero remaining cells and an endpoint of `voxel_eliminated_fp64`. The separate `--strict-cert` tests check finite-box saturation certificates. Worker and device comparisons require identical accepted counts for each seed within a backend. The CPU and CUDA implementations can use different proposal sequences.
 
 ### AMD Ryzen 9 9950X
 
