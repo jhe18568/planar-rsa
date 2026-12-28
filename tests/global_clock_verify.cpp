@@ -1,13 +1,8 @@
 // Replay Atlas global-clock proposals against the independent serial solver.
 // Check cell elimination with integer and 160-bit MPFR arithmetic.
 
-#ifndef ATLAS_HEADER
-#define ATLAS_HEADER "../engines/atlas/atlas.hpp"
-#endif
-
-#include ATLAS_HEADER
 #include "global_clock_cert.hpp"
-#include "reference/naive_serial_rsa.hpp"
+#include "reference/atlas_replay.hpp"
 
 #include <algorithm>
 #include <array>
@@ -43,71 +38,8 @@ inline bool bit_same(double a, double b) noexcept {
     return std::bit_cast<uint64_t>(a) == std::bit_cast<uint64_t>(b);
 }
 
-UnionShape compile_shape_from_naive(const naive_rsa::Shape& sh, bool normalize = true) {
-    UnionShape out;
-    out.id = sh.id;
-    if (sh.id == "arrow") {
-        for (const auto& v : sh.prims) {
-            Primitive p;
-            p.kind = PrimKind::Poly;
-            p.nv = static_cast<int>(v.v.size());
-            p.r = 0.0;
-            for (int j = 0; j < p.nv; ++j) {
-                p.v[j] = {static_cast<double>(v.v[j].x), static_cast<double>(v.v[j].y)};
-            }
-            out.prims.push_back(p);
-        }
-    } else if (sh.id == "c_ring16") {
-        for (const auto& v : sh.prims) {
-            Primitive p;
-            p.kind = PrimKind::Capsule;
-            p.nv = 2;
-            p.r = static_cast<double>(v.r);
-            p.v[0] = {static_cast<double>(v.p0.x), static_cast<double>(v.p0.y)};
-            p.v[1] = {static_cast<double>(v.p1.x), static_cast<double>(v.p1.y)};
-            out.prims.push_back(p);
-        }
-    } else {
-        for (double x : (sh.id == "disk" ? std::vector<double>{0.0} : std::vector<double>{-0.6, 0.6})) {
-            Primitive p;
-            p.kind = PrimKind::Disk;
-            p.nv = 1;
-            p.v[0] = {x, 0.0};
-            p.r = 1.0;
-            out.prims.push_back(p);
-        }
-    }
-    out.compile(normalize);
-    require(out.theta_period == TWO_PI, "shape theta_period == 2*pi for " + sh.id);
-    return out;
-}
-
-// Sync naive_rsa::Shape to exact compiled Atlas primitives (for compiled-vertex arrow/c_ring16 replay)
-naive_rsa::Shape sync_naive_to_atlas(const naive_rsa::Shape& orig, const UnionShape& a) {
-    naive_rsa::Shape sh = orig;
-    sh.prims.clear();
-    for (const auto& p : a.prims) {
-        naive_rsa::Prim np;
-        if (p.kind == PrimKind::Disk) {
-            np.kind = naive_rsa::PrimKind::Disk;
-            np.r = p.r;
-            np.c = {p.v[0].x, p.v[0].y};
-        } else if (p.kind == PrimKind::Capsule) {
-            np.kind = naive_rsa::PrimKind::Capsule;
-            np.r = p.r;
-            np.p0 = {p.v[0].x, p.v[0].y};
-            np.p1 = {p.v[1].x, p.v[1].y};
-        } else {
-            np.kind = naive_rsa::PrimKind::Poly;
-            np.r = p.r;
-            for (int j = 0; j < p.nv; ++j) np.v.push_back({p.v[j].x, p.v[j].y});
-        }
-        sh.prims.push_back(std::move(np));
-    }
-    sh.theta_period = naive_rsa::TWO_PI_LD;
-    sh.finalize();
-    return sh;
-}
+using replay::compile_shape_from_naive;
+using replay::sync_naive_to_atlas;
 
 // ============================================================================
 // Part 1: Fixed Raw Rain Replay & Complement Completion vs naive_serial_rsa

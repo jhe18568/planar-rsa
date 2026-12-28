@@ -28,3 +28,4 @@ __pycache__/
 /engines/cuda/voxel/voxel_strict
 /engines/cuda/voxel/voxel_strict_gpu
 /engines/cuda/voxel/cold_verify_cert
+/engines/cuda/*/*.d

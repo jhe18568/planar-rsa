@@ -1506,9 +1506,10 @@ def main() -> int:
         audit_cpp_interval_primitives(td)
         audit_cpp_decompositions_and_symmetry(td)
         fixture = build_and_prove_fixture(td)
-        FIXTURE_PATH.write_text(dump_compact_json(fixture), encoding="utf-8")
+        if json.loads(FIXTURE_PATH.read_text(encoding="utf-8")) != json.loads(dump_compact_json(fixture)):
+            raise AssertionError("generated geometry differs from the committed fixture")
         print(
-            f"[PROVEN FLINT/Arb 256-bit] Wrote {FIXTURE_PATH.relative_to(ROOT)}: "
+            f"[PROVEN FLINT/Arb 256-bit] Matched {FIXTURE_PATH.relative_to(ROOT)}: "
             f"{len(fixture['pair_cases'])} pair cases, {len(fixture['voxel_cases'])} voxel cases, "
             f"{len(fixture['symmetry_cases'])} symmetry cases"
         )

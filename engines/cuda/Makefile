@@ -27,20 +27,18 @@ general-gpu:
 
 bin:
 	mkdir -p $@
-bin/preflight_cuda: orchestrator/preflight_cuda.cu $(IV_HEADER) $(BUILD_CONFIG) | bin
-	$(NVCC) $(NVCCFLAGS) $< -o $@
-bin/test_iv_math_host: tests/test_iv_math_host.cpp $(IV_HEADER) $(BUILD_CONFIG) | bin
-	$(CXX) $(CXXFLAGS) -Iinclude $< -o $@
-bin/test_iv_math_cuda_mock: tests/test_iv_math_host.cpp $(IV_HEADER) $(BUILD_CONFIG) | bin
-	$(CXX) $(CXXFLAGS) -DIV_TEST_MOCK_CUDA_ARCH -Iinclude $< -o $@
-bin/test_multi_gpu: orchestrator/test_multi_gpu.cpp $(GPU_SCHEDULER) $(BUILD_CONFIG) | bin
-	$(CXX) $(CXXFLAGS) $< -o $@
-bin/test_moat_streams: tests/test_moat_streams.cpp $(RAIN_HEADERS) $(GPU_SCHEDULER) $(BUILD_CONFIG) \
-        moat/moat_r2_kernels.cuh moat/moat_stats.hpp moat_general/moat_general_rain.cuh \
-        moat_general/moat_general_types.cuh | bin
-	$(CXX) $(CXXFLAGS) $< -o $@
-bin/verify_cert_flint: tests/verify_cert_flint.cpp $(BUILD_CONFIG) | bin
-	$(CXX) $(CXXFLAGS) -march=native $< -o $@ $(FLINT_FLAGS)
+bin/preflight_cuda: orchestrator/preflight_cuda.cu | bin
+	$(NVCC) $(DEPFLAGS) $(NVCCFLAGS) $< -o $@
+bin/test_iv_math_host: tests/test_iv_math_host.cpp | bin
+	$(CXX) $(DEPFLAGS) $(CXXFLAGS) -Iinclude $< -o $@
+bin/test_iv_math_cuda_mock: tests/test_iv_math_host.cpp | bin
+	$(CXX) $(DEPFLAGS) $(CXXFLAGS) -DIV_TEST_MOCK_CUDA_ARCH -Iinclude $< -o $@
+bin/test_multi_gpu: orchestrator/test_multi_gpu.cpp | bin
+	$(CXX) $(DEPFLAGS) $(CXXFLAGS) $< -o $@
+bin/test_moat_streams: tests/test_moat_streams.cpp | bin
+	$(CXX) $(DEPFLAGS) $(CXXFLAGS) $< -o $@
+bin/verify_cert_flint: tests/verify_cert_flint.cpp | bin
+	$(CXX) $(DEPFLAGS) $(CXXFLAGS) -march=native $< -o $@ $(FLINT_FLAGS)
 
 test: test-cpu test-mock
 
@@ -60,10 +58,12 @@ test-mock: bin/test_iv_math_cuda_mock
 
 # A real GPU and its driver are required only for this explicit target.
 test-device: gpu flint-verifier
+	$(MAKE) -C voxel voxel_strict
 	bin/preflight_cuda --device 0
-	$(PYTHON) -B tests/test_cuda_replay.py
+	REFERENCE_VOXEL="$(CURDIR)/voxel/voxel_strict" $(PYTHON) -B tests/test_cuda_replay.py
 
 clean:
+	rm -f $(depfiles)
 	$(MAKE) -C moat clean
 	$(MAKE) -C moat_general clean
 	$(MAKE) -C voxel clean
@@ -71,3 +71,7 @@ clean:
 	      bin/test_iv_math_host bin/test_iv_math_cuda_mock bin/test_multi_gpu \
 	      bin/test_moat_streams bin/verify_cert_flint
 	@rmdir --ignore-fail-on-non-empty bin 2>/dev/null || true
+
+PROGRAMS := bin/preflight_cuda bin/test_iv_math_host bin/test_iv_math_cuda_mock \
+    bin/test_multi_gpu bin/test_moat_streams bin/verify_cert_flint
+include ../../mk/dependencies.mk

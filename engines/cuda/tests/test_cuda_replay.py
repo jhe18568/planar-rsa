@@ -42,7 +42,7 @@ def voxel_run(root, shape, streams, reference=None):
         raw = cert.read_bytes()
         digest = sha256(raw).hexdigest()
         if (result["endpoint_status"] != "STRICT_SATURATED" or not result["zero_tolerance_verified"]
-                or result["kernel_ms"] <= 0 or result["overlap_pairs"] or result["surviving_voxels"]
+                or (not reference and result["kernel_ms"] <= 0) or result["overlap_pairs"] or result["surviving_voxels"]
                 or digest != result["cert_sha256"]):
             raise ValueError(f"Invalid GPU result for {shape}, seed {seed}")
         if streams == 4:

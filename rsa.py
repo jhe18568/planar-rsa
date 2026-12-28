@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 
+API_VERSION = 1
 ROOT = Path(__file__).resolve().parent
 CUDA = ROOT / "engines" / "cuda" / "voxel"
 SQUARE = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
@@ -262,6 +263,7 @@ def solve(shape="disk", *, L=16, boxes=4, seed=1, aspect=None, backend="cpu",
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--api-version", action="version", version=str(API_VERSION))
     p.add_argument("--shape", default="disk", help="disk, square, ellipse, vc8 or a JSON file")
     p.add_argument("--aspect", type=float, help="major/minor axis ratio for ellipse")
     p.add_argument("--L", "--box", dest="L", type=float, default=16, help="periodic box side")
