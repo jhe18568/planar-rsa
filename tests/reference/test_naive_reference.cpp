@@ -1,4 +1,4 @@
-#include "naive_serial_rsa.hpp"
+#include "atlas_replay.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -20,14 +20,13 @@
 //   3. A-B-C arrival-order conflict tests ([A,B,C], [B,A,C], [C,B,A]) with timestamp preservation
 //      for disk AND rotating non-convex arrow.
 //   4. Fixed-tape round-trip I/O test (never relies on RNG seed identity).
-//   5. Same-tape acceptance replay against a faithful standalone reproduction of atlas's
+//   5. Same-tape acceptance replay against the actual Atlas
 //      production TorusCellList + SAT/capsule/disk overlap kernel across:
 //        - disk (L=5, L=16)
 //        - dimer (L=5, L=16)
 //        - arrow (rotating non-convex polygon union, L=5, L=16)
 //        - c_ring16 (rotating 16-capsule non-convex ring, L=16)
-//      Plus cross-check of accepted poses with unmodified ./build/atlas verify-poses (when present)
-//      AND negative test proving the first-divergence locator pinpoints an injected 1-proposal discrepancy.
+//      Includes a negative test proving the first-divergence locator pinpoints an injected 1-proposal discrepancy.
 
 namespace {
 
@@ -44,245 +43,6 @@ void check(bool cond, const std::string& msg) {
     }
 }
 
-// ============================================================================
-// Faithful standalone copy of production atlas FP64 TorusCellList + SAT/cap/disk
-// (Used purely for same-tape replay validation without modifying engines/)
-// ============================================================================
-namespace prod_replay {
-
-struct Vec2 { double x, y; };
-inline Vec2 operator+(Vec2 a, Vec2 b) noexcept { return {a.x + b.x, a.y + b.y}; }
-inline Vec2 operator-(Vec2 a, Vec2 b) noexcept { return {a.x - b.x, a.y - b.y}; }
-inline double dot(Vec2 a, Vec2 b) noexcept { return a.x * b.x + a.y * b.y; }
-inline double norm2(Vec2 a) noexcept { return a.x * a.x + a.y * a.y; }
-inline Vec2 rot(Vec2 p, double c, double s) noexcept { return {c * p.x - s * p.y, s * p.x + c * p.y}; }
-
-struct RotPrim {
-    PrimKind kind;
-    double r;
-    Vec2 bc;
-    double br;
-    Vec2 c, p0, p1;
-    std::vector<Vec2> v, n;
-};
-
-struct Placed {
-    uint64_t prop_idx;
-    double x, y, theta;
-    std::vector<RotPrim> prims;
-};
-
-std::vector<RotPrim> build_rot(const Shape& sh, double theta) {
-    double c = std::cos(theta), s = std::sin(theta);
-    std::vector<RotPrim> out;
-    out.reserve(sh.prims.size());
-    for (const auto& p : sh.prims) {
-        RotPrim rp{};
-        rp.kind = p.kind;
-        rp.r = static_cast<double>(p.r);
-        if (p.kind == PrimKind::Disk) {
-            rp.c = rot({static_cast<double>(p.c.x), static_cast<double>(p.c.y)}, c, s);
-            rp.bc = rp.c;
-            rp.br = rp.r;
-        } else if (p.kind == PrimKind::Capsule) {
-            rp.p0 = rot({static_cast<double>(p.p0.x), static_cast<double>(p.p0.y)}, c, s);
-            rp.p1 = rot({static_cast<double>(p.p1.x), static_cast<double>(p.p1.y)}, c, s);
-            rp.bc = {0.5 * (rp.p0.x + rp.p1.x), 0.5 * (rp.p0.y + rp.p1.y)};
-            rp.br = 0.5 * std::hypot(rp.p1.x - rp.p0.x, rp.p1.y - rp.p0.y) + rp.r;
-        } else {
-            size_t nv = p.v.size();
-            rp.v.resize(nv); rp.n.resize(nv);
-            Vec2 sum{0, 0};
-            for (size_t i = 0; i < nv; ++i) {
-                rp.v[i] = rot({static_cast<double>(p.v[i].x), static_cast<double>(p.v[i].y)}, c, s);
-                sum = sum + rp.v[i];
-            }
-            rp.bc = {sum.x / nv, sum.y / nv};
-            double br = 0.0;
-            for (size_t i = 0; i < nv; ++i) {
-                br = std::max(br, std::hypot(rp.v[i].x - rp.bc.x, rp.v[i].y - rp.bc.y));
-                Vec2 e = rp.v[(i + 1) % nv] - rp.v[i];
-                double len = std::hypot(e.x, e.y);
-                rp.n[i] = {e.y / len, -e.x / len};
-            }
-            rp.br = br + rp.r;
-        }
-        out.push_back(std::move(rp));
-    }
-    return out;
-}
-
-double dist2_pt_seg(Vec2 p, Vec2 a, Vec2 b) noexcept {
-    Vec2 e = b - a;
-    double ee = norm2(e);
-    if (ee <= 0.0) return norm2(p - a);
-    double t = std::clamp(dot(p - a, e) / ee, 0.0, 1.0);
-    Vec2 d = p - Vec2{a.x + t * e.x, a.y + t * e.y};
-    return norm2(d);
-}
-
-bool seg_intersect(Vec2 a0, Vec2 a1, Vec2 b0, Vec2 b1) noexcept {
-    auto cr = [](Vec2 u, Vec2 v) { return u.x * v.y - u.y * v.x; };
-    Vec2 da = a1 - a0, db = b1 - b0;
-    double d = cr(da, db);
-    if (std::abs(d) <= 1e-24) return false;
-    double t = cr(b0 - a0, db) / d;
-    double u = cr(b0 - a0, da) / d;
-    return t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0;
-}
-
-double supp(const std::vector<Vec2>& v, Vec2 u) noexcept {
-    double best = dot(v[0], u);
-    for (size_t i = 1; i < v.size(); ++i) best = std::max(best, dot(v[i], u));
-    return best;
-}
-
-// Production-style SAT + capsule + disk overlap check (FP64, with BC cull)
-bool prim_overlap_fp64(const RotPrim& a, const RotPrim& b, Vec2 sh) noexcept {
-    Vec2 dbc = (b.bc + sh) - a.bc;
-    double outer = a.br + b.br;
-    if (norm2(dbc) >= outer * outer) return false;
-    double rsum = a.r + b.r;
-    if (a.kind == PrimKind::Disk && b.kind == PrimKind::Disk) {
-        return norm2((b.c + sh) - a.c) < rsum * rsum;
-    }
-    if (a.kind == PrimKind::Capsule && b.kind == PrimKind::Capsule) {
-        Vec2 b0 = b.p0 + sh, b1 = b.p1 + sh;
-        if (seg_intersect(a.p0, a.p1, b0, b1)) return rsum > 0.0;
-        double d2 = std::min({dist2_pt_seg(a.p0, b0, b1), dist2_pt_seg(a.p1, b0, b1),
-                              dist2_pt_seg(b0, a.p0, a.p1), dist2_pt_seg(b1, a.p0, a.p1)});
-        return d2 < rsum * rsum;
-    }
-    if (a.kind == PrimKind::Poly && b.kind == PrimKind::Poly && rsum == 0.0) {
-        for (size_t i = 0; i < a.v.size(); ++i) {
-            Vec2 u = a.n[i];
-            if (dot(a.v[i], u) + supp(b.v, {-u.x, -u.y}) - dot(sh, u) <= 0.0) return false;
-        }
-        for (size_t i = 0; i < b.v.size(); ++i) {
-            Vec2 m = b.n[i];
-            if (supp(a.v, {-m.x, -m.y}) + dot(b.v[i], m) + dot(sh, m) <= 0.0) return false;
-        }
-        return true;
-    }
-    return false;
-}
-
-bool shapes_overlap_fp64(const std::vector<RotPrim>& a, const std::vector<RotPrim>& b, Vec2 sh) noexcept {
-    for (const auto& pa : a)
-        for (const auto& pb : b)
-            if (prim_overlap_fp64(pa, pb, sh)) return true;
-    return false;
-}
-
-// Production-style TorusCellList replay on the EXACT same proposal tape
-std::vector<DecisionRecord> run_prod_celllist_replay(const Shape& sh, double L, const std::vector<Proposal>& tape) {
-    const double r_max = static_cast<double>(sh.r_max);
-    const double cell_min = 2.0 * r_max + 1e-6;
-    const int nc = static_cast<int>(std::floor(L / cell_min));
-    const bool use_grid = (nc >= 3);
-    const double inv_cell = use_grid ? (static_cast<double>(nc) / L) : 0.0;
-    const double half_L = 0.5 * L;
-    const int lim = std::max(1, static_cast<int>(std::ceil(2.0 * r_max / L)) + 1);
-
-    std::vector<int> head(use_grid ? nc * nc : 0, -1);
-    std::vector<int> next;
-    std::vector<Placed> placed;
-    std::vector<DecisionRecord> out;
-    out.reserve(tape.size());
-
-    auto cell_coord = [&](double v) {
-        int c = static_cast<int>(v * inv_cell);
-        return (c >= nc) ? (nc - 1) : (c < 0 ? 0 : c);
-    };
-    auto min_img = [&](double d) {
-        if (d > half_L) d -= L;
-        else if (d < -half_L) d += L;
-        return d;
-    };
-
-    for (const auto& prop : tape) {
-        auto probe = build_rot(sh, prop.theta);
-        DecisionRecord rec{};
-        rec.idx = prop.idx;
-        rec.has_timestamp = prop.has_timestamp;
-        rec.timestamp = prop.timestamp;
-        rec.x = prop.x; rec.y = prop.y; rec.theta = prop.theta;
-        rec.decision = Decision::ACCEPT;
-        rec.blocker_pid = -1;
-        rec.blocker_prop_idx = -1;
-
-        bool hit = false;
-        // Self-overlap check when !use_grid (small box)
-        if (!use_grid) {
-            for (int sx = -lim; sx <= lim && !hit; ++sx) {
-                for (int sy = -lim; sy <= lim && !hit; ++sy) {
-                    if (sx == 0 && sy == 0) continue;
-                    if (shapes_overlap_fp64(probe, probe, {sx * L, sy * L})) {
-                        hit = true;
-                        rec.decision = Decision::REJECT;
-                        rec.blocker_pid = -2;
-                        rec.blocker_prop_idx = static_cast<int64_t>(prop.idx);
-                        rec.blocker_sx = sx; rec.blocker_sy = sy;
-                    }
-                }
-            }
-        }
-
-        if (!hit && use_grid) {
-            int ix = cell_coord(prop.x), iy = cell_coord(prop.y);
-            for (int dy = -1; dy <= 1 && !hit; ++dy) {
-                int cy = iy + dy; if (cy < 0) cy += nc; else if (cy >= nc) cy -= nc;
-                for (int dx = -1; dx <= 1 && !hit; ++dx) {
-                    int cx = ix + dx; if (cx < 0) cx += nc; else if (cx >= nc) cx -= nc;
-                    for (int pid = head[cy * nc + cx]; pid >= 0; pid = next[pid]) {
-                        double sdx = min_img(placed[pid].x - prop.x);
-                        double sdy = min_img(placed[pid].y - prop.y);
-                        if (sdx * sdx + sdy * sdy >= (2.0 * r_max) * (2.0 * r_max)) continue;
-                        if (shapes_overlap_fp64(probe, placed[pid].prims, {sdx, sdy})) {
-                            hit = true;
-                            rec.decision = Decision::REJECT;
-                            rec.blocker_pid = pid;
-                            rec.blocker_prop_idx = static_cast<int64_t>(placed[pid].prop_idx);
-                            break;
-                        }
-                    }
-                }
-            }
-        } else if (!hit) {
-            for (size_t pid = 0; pid < placed.size() && !hit; ++pid) {
-                for (int sx = -lim; sx <= lim && !hit; ++sx) {
-                    for (int sy = -lim; sy <= lim && !hit; ++sy) {
-                        Vec2 shv{(placed[pid].x + sx * L) - prop.x, (placed[pid].y + sy * L) - prop.y};
-                        if (norm2(shv) >= (2.0 * r_max) * (2.0 * r_max)) continue;
-                        if (shapes_overlap_fp64(probe, placed[pid].prims, shv)) {
-                            hit = true;
-                            rec.decision = Decision::REJECT;
-                            rec.blocker_pid = static_cast<int64_t>(pid);
-                            rec.blocker_prop_idx = static_cast<int64_t>(placed[pid].prop_idx);
-                            rec.blocker_sx = sx; rec.blocker_sy = sy;
-                        }
-                    }
-                }
-            }
-        }
-
-        out.push_back(rec);
-        if (!hit) {
-            int pid = static_cast<int>(placed.size());
-            placed.push_back({prop.idx, prop.x, prop.y, prop.theta, std::move(probe)});
-            if (use_grid) {
-                int c = cell_coord(prop.y) * nc + cell_coord(prop.x);
-                next.push_back(head[c]);
-                head[c] = pid;
-            }
-        }
-    }
-    return out;
-}
-
-} // namespace prod_replay
-
-// ============================================================================
 // Test 1: Periodic seams & small-box multi-image wrapping
 // ============================================================================
 void test_periodic_seams() {
@@ -513,13 +273,29 @@ void test_same_tape_production_acceptance() {
         std::remove(tape_path.c_str());
 
         auto ref = run_naive_serial_rsa(c.sh, c.L, tape, 1e-11, true);
-        auto prod = prod_replay::run_prod_celllist_replay(c.sh, c.L, tape);
+        auto shape = replay::compile_shape_from_naive(c.sh, c.sh.id != "c_ring16");
+        // Atlas sets the origin at the centroid. The open ring input is
+        // centered on the corresponding *closed* circle. Keep the original
+        // long-double oracle and change only the reference point of its poses.
+        auto centered = tape;
+        if (c.sh.id == "c_ring16") {
+            const auto original = c.sh.prims[0].p0;
+            const auto compiled = shape.prims[0].v[0];
+            const double dx = static_cast<double>(original.x) - compiled.x;
+            const double dy = static_cast<double>(original.y) - compiled.y;
+            for (auto& p : centered) {
+                const double cs = std::cos(p.theta), sn = std::sin(p.theta);
+                p.x = std::fmod(p.x + dx * cs - dy * sn + c.L, c.L);
+                p.y = std::fmod(p.y + dx * sn + dy * cs + c.L, c.L);
+            }
+        }
+        auto prod = replay::atlas(shape, c.L, centered);
         auto div = find_first_divergence(ref.decisions, prod);
 
         std::ostringstream msg;
         msg << "Same-tape replay (" << c.sh.id << ", L=" << c.L << ", N=" << c.n_props
             << ", acc=" << ref.n_accepted << ", rej=" << ref.n_rejected
-            << ", undec=" << ref.n_undecided << "): 0 divergences vs TorusCellList+SAT/cap/disk";
+            << ", undec=" << ref.n_undecided << ") vs Atlas TorusCellList";
         if (!div.identical) {
             msg << " [FIRST DIV at pos=" << div.first_idx_pos << " idx=" << div.ref_rec.idx
                 << " ref=" << decision_str(div.ref_rec.decision)

@@ -1,3 +1,4 @@
+import inspect
 import json
 import math
 from pathlib import Path
@@ -12,6 +13,35 @@ import rsa
 
 
 class Interface(unittest.TestCase):
+    def test_public_contract(self):
+        self.assertEqual(rsa.API_VERSION, 1)
+        cli = subprocess.check_output([sys.executable, root / "rsa.py", "--api-version"], text=True)
+        self.assertEqual(cli.strip(), str(rsa.API_VERSION))
+        defaults = dict(shape="disk", L=16, boxes=4, seed=1, aspect=None, backend="cpu",
+                        jobs=4, gpus=1, poses=False, times=(), strategy="standard")
+        signature = inspect.signature(rsa.solve)
+        signature.bind("disk")
+        for name, expected in defaults.items():
+            self.assertEqual(signature.parameters[name].default, expected)
+        # Expected counts for fixed seeds and box size.
+        for shape, counts in [("disk", [78, 81]), ("vc8", [89, 87]),
+                              (root / "geometry/arrow.json", [73, 76])]:
+            with self.subTest(shape=shape):
+                kwargs = dict(L=12, seed=42, boxes=2, poses=True, times=[1, 10])
+                data = rsa.solve(shape, jobs=1, **kwargs)
+                self.assertEqual(data, rsa.solve(shape, jobs=2, **kwargs))
+                self.assertTrue({"shape", "backend", "L", "boxes", "complete", "runs",
+                                 "mean_coverage", "standard_error"} <= data.keys())
+                self.assertTrue(data["complete"])
+                self.assertEqual([r["accepted"] for r in data["runs"]], counts)
+                for seed, row in enumerate(data["runs"], start=42):
+                    self.assertEqual(row["seed"], seed)
+                    self.assertEqual(row["status"], "voxel_eliminated_fp64")
+                    self.assertEqual(row["remaining_cells"], 0)
+                    self.assertEqual(len(row["poses"]), row["accepted"])
+                    self.assertTrue(all(len(p) == 3 for p in row["poses"]))
+                    self.assertEqual([t for t, _ in row["curve"]], [1, 10])
+
     def test_examples(self):
         for shape in ['disk', 'ellipse', 'square', 'vc8',
                       root/'geometry/arrow.json', root/'geometry/dimer.json',

@@ -1,0 +1,102 @@
+name: Solver regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: Also run on an installed CUDA runner
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OMP_NUM_THREADS: '2'
+  OPENBLAS_NUM_THREADS: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+
+jobs:
+  solver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libboost-dev libgmp-dev libmpfr-dev time
+      - run: make -j3 check benchmark-check
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: cpu-benchmark-smoke
+          path: build/benchmark-smoke.json
+          if-no-files-found: error
+
+  backends:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake libboost-json1.83-dev libflint-dev libgmp-dev libmpfr-dev python3-numpy python3-pytest python3-shapely
+      - run: make -j3 check-backends JOBS=2 PYTHON=/usr/bin/python3
+
+  arithmetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libboost-dev libgmp-dev libmpfr-dev python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/arb"
+          "$RUNNER_TEMP/arb/bin/python" -m pip install numpy python-flint==0.9.0
+      - run: make check-arb PYTHON="$RUNNER_TEMP/arb/bin/python" JOBS=3
+
+  cuda-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [voxel, general]
+    container: nvidia/cuda:12.8.1-devel-ubuntu24.04
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libboost-dev libgmp-dev libmpfr-dev libflint-dev
+      # Isolate the two large device translation units on separate hosts.
+      - if: matrix.target == 'voxel'
+        run: make -C engines/cuda -j1 voxel-gpu ARCH=sm_86 PTXAS_PARALLEL=
+      - if: matrix.target == 'general'
+        run: |
+          make -C engines/cuda -j1 bin/preflight_cuda moat-gpu general-gpu ARCH=sm_86
+          make -j1 native ARCH=sm_86
+
+  # No pull request code runs on a self-hosted machine.
+  cuda-device:
+    if: github.event_name == 'workflow_dispatch' && inputs.device && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, cuda]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: make -j2 check-gpu

@@ -36,8 +36,9 @@
 //       * "voxel_incomplete"      iff voxel_finish && surviving_voxels > 0
 //       * "rejection_stall"       iff !voxel_finish
 //   - Strict separation of gross_proposals_per_sec vs accepted_moves_per_sec.
-//   - Exhaustive post-run exact pairwise overlap audit (overlap_pairs == 0).
+//   - Post-run periodic pairwise overlap audit (overlap_pairs == 0).
 
+#include "../common/periodic_pairs.hpp"
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -2080,7 +2081,7 @@ static SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
     }
 
     // ------------------------------------------------------------------------
-    // Stage 3: Exhaustive Exact Periodic Zero-Overlap Verification
+    // Stage 3: Periodic overlap audit
     // ------------------------------------------------------------------------
     if (task.verify_overlap) {
         int ov = 0;
@@ -2088,18 +2089,15 @@ static SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
         const int n = static_cast<int>(placed.size());
         const double rmax2_sq = 4.0 * sh.r_max * sh.r_max;
         if (grid.use_grid) {
-            for (int i = 0; i < n; ++i) {
-                const auto& a = placed[i];
-                for (int j = i + 1; j < n; ++j) {
-                    const auto& b = placed[j];
+            planar_rsa::detail::periodic_candidates(placed, L, rmax2_sq,
+                [&](const auto& a, const auto& b) {
                     double dx = grid.min_img(b.x - a.x);
                     double dy = grid.min_img(b.y - a.y);
-                    if (dx * dx + dy * dy >= rmax2_sq) continue;
+                    if (dx * dx + dy * dy >= rmax2_sq) return;
                     double pd = shapes_max_pd(sh, a.rot_tpl, b, dx, dy);
                     if (pd > 1e-11) ++ov;
                     if (pd > max_pd) max_pd = pd;
-                }
-            }
+                });
         } else {
             const int plim = grid.periodic_lim;
             for (int i = 0; i < n; ++i) {

@@ -7,7 +7,7 @@
 //     immediate commit on feasible point (no local blocks, no candidate queue,
 //     no speculative recheck, no post-sorting).
 //   - All point tests, rotated templates, movement bounds, Stage 1 prefill,
-//     kinetic quantiles, and Stage 3 all-pair exact overlap audit stay on the
+//     kinetic quantiles, and Stage 3 periodic overlap audit stay on the
 //     host Atlas core.
 //   - All added elimination checks (SupportScan convex-difference horizontal
 //     bands, BallCover full-angle inscribed-ball paint, chord-eroded angular
@@ -16,6 +16,10 @@
 //     of strict interior overlap. Uncertain cells are always retained.
 //   - Standard Atlas Stage 2 remains the default (VoxelStrategy::Standard) and the
 //     automatic fallback whenever certified-domain preconditions are not met.
+
+#include "detail/sampling.hpp"
+#include "detail/voxel_grid.hpp"
+#include "detail/event_time.hpp"
 
 #include <algorithm>
 #include <array>
@@ -29,9 +33,7 @@
 #include <utility>
 #include <vector>
 
-// Included inside `namespace nonconvex_rsa` in atlas.hpp after
-// VoxelStrategy, TorusCellList, SimTask, Voxel, SimResult, fill_delta_safe_array,
-// check_voxel_killed_by_list, and InitialVoxelGrid.
+namespace nonconvex_rsa {
 
 inline const char* voxel_strategy_name(VoxelStrategy s) noexcept {
     switch (s) {
@@ -982,3 +984,5 @@ inline void run_global_clock_dispatch(
     }
     throw std::runtime_error("run_global_clock_dispatch called with Standard strategy");
 }
+
+} // namespace nonconvex_rsa

@@ -2,7 +2,7 @@
 
 Random sequential adsorption of rigid particles in two dimensions. The C++ and CUDA solvers place particles in a periodic square and report the number accepted, the covered area fraction, and the stopping condition. The CPU solver can also return the accepted poses in order and a coverage curve.
 
-[Input and output guide](USAGE.md) · [C++ examples](examples) · [Physics note](docs/planar-rsa.pdf) · [Shape Studio](#shape-studio)
+[Input and output guide](USAGE.md) · [Benchmarks](benchmarks/README.md) · [C++ examples](examples) · [Physics note](docs/planar-rsa.pdf) · [Shape Studio](#shape-studio)
 
 ![A concave particle, the first 20 accepted particles and the final packing in a periodic square](examples/adsorption.svg)
 
@@ -80,7 +80,9 @@ $$
 
 The solver subdivides position and orientation space into cells. It can skip a cell once it establishes that every pose in that cell is blocked. It samples the surviving cells in proportion to their volume and checks each proposed pose against nearby particles. This preserves the conditional distribution of accepted poses.
 
-The [serial reference](tests/reference/README.md) checks a fixed sequence of proposals without pruning. Run `make check` for the native examples and interface tests. The [verification targets](USAGE.md#verification) cover collision geometry, sampling and saturation certificates.
+For CPU runs, the final overlap check builds a spatial index from the accepted poses. It checks pairs close enough to touch, including neighbors across periodic boundaries.
+
+Run [`make check`](USAGE.md#verification) to verify the interfaces, geometry and event clocks and to replay individual decisions against the [serial reference](tests/reference/README.md). See the [benchmark instructions](benchmarks/README.md) to reproduce the measurements.
 
 The method builds on [Zhang and Torquato (2013)](https://doi.org/10.1103/PhysRevE.88.053312), [Zhang (2018)](https://doi.org/10.1103/PhysRevE.97.043311) and [Cieśla, Kubala and Zhang (2019)](https://doi.org/10.1103/PhysRevE.100.062901).
 

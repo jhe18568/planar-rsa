@@ -16,7 +16,6 @@ ifeq ($(OMP),1)
 CLI_FLAGS += -fopenmp
 endif
 
-SOURCES := rsa2d_native.cu rsa2d_native_core.cuh Makefile
 CPU_LIB := $(BUILD_DIR)/librsa2d_native_cpu_emu.so
 CPU_CLI := $(BUILD_DIR)/rsa2d_cpu_bench
 DEVICE_DIR := $(BUILD_DIR)/$(ARCH)-fmad$(FMAD)-r$(or $(MAXRREG),auto)
@@ -31,14 +30,14 @@ cpu: $(CPU_LIB) $(CPU_CLI)
 $(BUILD_DIR) $(DEVICE_DIR):
 	mkdir -p $@
 
-$(GPU_LIB): $(SOURCES) | $(DEVICE_DIR)
-	$(NVCC) $(NVCC_FLAGS) -shared -Xcompiler -fPIC $< -o $@
-$(GPU_CLI): rsa2d_cuda_bench.cu $(SOURCES) | $(DEVICE_DIR)
-	$(NVCC) $(NVCC_FLAGS) $< -o $@
-$(CPU_LIB): $(SOURCES) | $(BUILD_DIR)
-	$(CXX) $(HOST_FLAGS) -O2 -shared -fPIC $< -o $@ -lm
-$(CPU_CLI): rsa2d_cuda_bench.cu $(SOURCES) | $(BUILD_DIR)
-	$(CXX) $(CLI_FLAGS) $< -o $@ -lm
+$(GPU_LIB): rsa2d_native.cu | $(DEVICE_DIR)
+	$(NVCC) $(DEPFLAGS) $(NVCC_FLAGS) -shared -Xcompiler -fPIC $< -o $@
+$(GPU_CLI): rsa2d_cuda_bench.cu | $(DEVICE_DIR)
+	$(NVCC) $(DEPFLAGS) $(NVCC_FLAGS) $< -o $@
+$(CPU_LIB): rsa2d_native.cu | $(BUILD_DIR)
+	$(CXX) $(DEPFLAGS) $(HOST_FLAGS) -O2 -shared -fPIC $< -o $@ -lm
+$(CPU_CLI): rsa2d_cuda_bench.cu | $(BUILD_DIR)
+	$(CXX) $(DEPFLAGS) $(CLI_FLAGS) $< -o $@ -lm
 
 verify-cpu: $(CPU_CLI)
 	$(CPU_CLI) --mode verify
@@ -48,4 +47,8 @@ verify-cuda: $(GPU_CLI)
 	$(GPU_CLI) --mode smoke
 
 clean:
+	rm -f $(depfiles)
 	rm -f $(GPU_LIB) $(GPU_CLI) $(CPU_LIB) $(CPU_CLI)
+
+PROGRAMS := $(GPU_LIB) $(GPU_CLI) $(CPU_LIB) $(CPU_CLI)
+include ../../mk/dependencies.mk
