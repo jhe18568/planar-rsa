@@ -56,6 +56,42 @@ inline bool is_saturated_status_name(const std::string& st) noexcept {
     return st == "exact_envelope_saturated" || st == "exact_arc_saturated";
 }
 
+// These are work budgets, never geometric tolerances. Failing to prove a
+// cover leaves the cell live. The same policy applies to sampling and replay.
+struct EnvelopePolicy {
+    static constexpr int max_depth = 126;
+    static constexpr int default_depth = 120;
+    static constexpr size_t default_active = 2000000;
+    static constexpr int fine_misses = 2;
+    static constexpr int coarse_misses = 1;
+    static constexpr int max_misses = 255;
+    static constexpr size_t prefill_min_capacity = 32768;
+
+    // Depth is relative to the initial orientation grid, except in a sweep.
+    static constexpr int pair_depth = 6;
+    static constexpr int cover_depth = 22;
+    static constexpr int two_hit_depth = 16;
+    static constexpr int proof_depth = 28;
+    static constexpr int child_depth = 24;
+    static constexpr uint32_t crowded = 48;
+    static constexpr uint32_t crowded_child = 64;
+    static constexpr uint32_t congestion(uint32_t minimum, int root_angle_level) {
+        const auto twice_slices = 2u * (1u << root_angle_level);
+        return minimum > twice_slices ? minimum : twice_slices;
+    }
+    static constexpr size_t initial_sweep = 81920;
+    static constexpr size_t min_sweep = 4096;
+    static constexpr size_t sweep_growth = 16384;
+    static constexpr uint32_t sweep_crowded = 8;
+    static constexpr uint32_t sweep_proof = 24;
+    static constexpr int sweep_absolute_depth = 6;
+
+    struct Proof { int nodes, depth; };
+    static constexpr Proof on_reject{15, 6};
+    static constexpr Proof on_sweep{31, 10};
+    static constexpr Proof on_limit{63, 12};
+};
+
 struct SolverConfig {
     double L = 32.0;
     uint64_t seed = 1200;
@@ -65,17 +101,17 @@ struct SolverConfig {
     bool dump_poses = false;
     bool dump_events = false;
 
-    // Optional exact Poisson uniform prefill before building Stage-2 envelope:
-    //   < 0.0 : auto (adapter chooses optimal exact prefill, e.g. 16 for fast point checks, 0 for Fourier / small L)
+    // Initial uniform trials before building the adaptive envelope.
+    //   < 0.0 : use the adapter's policy when the cell budget permits
     //   = 0.0 : pure Stage-2 envelope from tau = 0 (no Stage-1 prefill)
     //   > 0.0 : exact deterministic M_pre = llround(tau_prefill * L^2) proposals before Stage-2
     double tau_prefill = -1.0;
 
     // Layer 2 adaptive-envelope limits (1-axis binary splits: lx + ly + lt <= max_subdiv_levels)
-    int max_subdiv_levels = 120;
-    size_t max_active_cells = 2000000;
-    int split_misses_fine = 2;
-    size_t prune_trigger_cells = 81920;
+    int max_subdiv_levels = EnvelopePolicy::default_depth;
+    size_t max_active_cells = EnvelopePolicy::default_active;
+    int split_misses_fine = EnvelopePolicy::fine_misses;
+    size_t prune_trigger_cells = EnvelopePolicy::initial_sweep;
 
     std::vector<double> tau_milestones;
 };

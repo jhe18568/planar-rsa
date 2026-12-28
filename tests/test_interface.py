@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
@@ -17,7 +18,7 @@ class Interface(unittest.TestCase):
         self.assertEqual(rsa.API_VERSION, 1)
         cli = subprocess.check_output([sys.executable, root / "rsa.py", "--api-version"], text=True)
         self.assertEqual(cli.strip(), str(rsa.API_VERSION))
-        defaults = dict(shape="disk", L=16, boxes=4, seed=1, aspect=None, backend="cpu",
+        defaults = dict(shape="disk", L=16, boxes=4, seed=1, aspect=None, backend="auto",
                         jobs=4, gpus=1, poses=False, times=(), strategy="standard")
         signature = inspect.signature(rsa.solve)
         signature.bind("disk")
@@ -27,7 +28,7 @@ class Interface(unittest.TestCase):
         for shape, counts in [("disk", [78, 81]), ("vc8", [89, 87]),
                               (root / "geometry/arrow.json", [73, 76])]:
             with self.subTest(shape=shape):
-                kwargs = dict(L=12, seed=42, boxes=2, poses=True, times=[1, 10])
+                kwargs = dict(L=12, seed=42, boxes=2, poses=True, times=[1, 10], backend="cpu")
                 data = rsa.solve(shape, jobs=1, **kwargs)
                 self.assertEqual(data, rsa.solve(shape, jobs=2, **kwargs))
                 self.assertTrue({"shape", "backend", "L", "boxes", "complete", "runs",
@@ -60,6 +61,96 @@ class Interface(unittest.TestCase):
                 self.assertAlmostEqual(out['mean_coverage'],sum(vals)/2)
                 self.assertAlmostEqual(out['standard_error'],abs(vals[0]-vals[1])/2)
 
+    def test_auto_selection(self):
+        # Check the actual output against the chosen sampler, including
+        # seed order, exact accepted poses and the clock used for the curve.
+        for shape, side, chosen in [
+            ("disk", 12, "rf"), ({"kind": "disk"}, 16, "rf"),
+            ("square", 8, "cpu"), ("square", 16, "rf"),
+            ("ellipse", 12, "cpu"), ("ellipse", 24, "rf"),
+            ("vc8", 12, "cpu"), ("vc8", 32, "rf"),
+            (root/"geometry/arrow.json", 12, "rf"),
+            (root/"geometry/dimer.json", 8, "rf"),
+            ({"kind":"disk_hull","disks":[[-.6,0,1],[.6,0,1]]}, 12, "cpu"),
+            ({"kind":"continuous_c_arc","rho":3.5,"q":1.005}, 12, "cpu"),
+            ({"kind":"square_c_frame","w":1.005}, 12, "cpu"),
+            ({"kind":"polar_fourier","a0":1.,"modes":[[8,.06,0.]]}, 10, "rf"),
+        ]:
+            with self.subTest(shape=shape, L=side):
+                opts = dict(L=side, boxes=1, seed=42, poses=True, times=[1,10])
+                actual = rsa.solve(shape, **opts)
+                self.assertEqual(actual["backend"], chosen)
+                self.assertEqual(actual, rsa.solve(shape, backend=chosen, **opts))
+        # The caller's label cannot influence dispatch.
+        self.assertEqual(rsa.solve(dict(kind="disk", id="square"), boxes=1)["backend"], "rf")
+        with tempfile.TemporaryDirectory() as where:
+            with patch.object(rsa, "ROOT", Path(where)), patch.object(rsa, "_run", return_value="no"):
+                disk, engine = rsa._geometry("disk", None, False)
+                self.assertEqual(rsa._auto_backend(disk, engine, 32, "standard", None), "cpu")
+        with patch.object(rsa, "_cpu", side_effect=RuntimeError("solver failed")) as run:
+            with self.assertRaisesRegex(RuntimeError, "solver failed"):
+                rsa.solve("disk")
+            run.assert_called_once()
+
+    def test_auto_limit(self):
+        opts = dict(L=8, seed=42, boxes=1, max_active_cells=1)
+        partial = rsa.solve("square", **opts)
+        self.assertEqual(partial, rsa.solve("square", backend="rf", **opts))
+        self.assertFalse(partial["complete"])
+        self.assertIsNone(partial["mean_coverage"])
+        with self.assertRaises(ValueError):
+            rsa.solve(root/"geometry/arrow.json", strategy="global", **opts)
+
+    def test_observation_does_not_steer_sampling(self):
+        arrow = root/"geometry/arrow.json"
+        cases = [("disk", "particles"), ("ellipse", "particles"),
+                 ({"kind":"square_c_frame","w":1.005}, "aperture"),
+                 ("disk", "general_rf"), ("square", "general_rf"), (arrow, "general_rf")]
+        for shape, engine, strategy in ([(s, e, "standard") for s, e in cases] +
+                                         [(arrow, "atlas", st) for st in rsa.STRATEGIES]):
+            with self.subTest(shape=shape, engine=engine, strategy=strategy), tempfile.TemporaryDirectory() as d:
+                obj, _ = rsa._geometry(shape, None, False)
+                def observe(times):
+                    return rsa._cpu(obj, engine, 12, 1, 42, 1, True, times, strategy, Path(d))[0]
+                plain = observe([])
+                normal = observe([1, 10, 32, 100])
+                late = observe([1, 10, 32, 100, 1e6])
+                fields = ["poses", "final_accepted", "final_coverage", "endpoint_status"]
+                if engine == "general_rf":
+                    fields += ["envelope_draws", "cell_splits", "prune_passes", "remaining_live_cells"]
+                    self.assertEqual(normal["final_tau"], late["final_tau"])
+                    self.assertEqual(normal["total_wait_trials"], late["total_wait_trials"])
+                else:
+                    fields += ["prefill_proposals", "voxel_proposals", "final_voxel_level"]
+                if engine == "atlas":
+                    fields += ["actual_voxel_strategy", "arrival_taus"]
+                    for t, coverage in late["tau_curve"]:
+                        self.assertAlmostEqual(coverage, sum(a <= t for a in late["arrival_taus"]) / 144)
+                for key in fields:
+                    self.assertEqual(plain[key], normal[key], key)
+                    self.assertEqual(plain[key], late[key], key)
+                self.assertEqual(normal["tau_curve"], late["tau_curve"][:-1])
+                self.assertEqual(late["tau_curve"][-1][0], 1e6)
+
+    def test_incomplete_does_not_extend_curve(self):
+        with tempfile.TemporaryDirectory() as d:
+            src, out = Path(d)/"box.json", Path(d)/"result.json"
+            for shape in ["disk", root/"geometry/arrow.json", {"kind":"square_c_frame","w":1.005}]:
+                obj, engine = rsa._geometry(shape, None, False)
+                task = dict(shape_id=obj["id"], label="short", L=12, seed=42, tau_prefill=1,
+                            tau_milestones=[0.5, 1e6], voxel_finish=True, max_voxel_levels=0,
+                            max_active_voxels=1, verify_overlap=True)
+                src.write_text(json.dumps(dict(shapes=[obj], tasks=[task])))
+                rsa._run([root/"build"/engine, "run-batch", src, out, "--workers", 1])
+                row = json.loads(out.read_text())["results" if engine == "aperture" else "runs"][0]
+                self.assertEqual(row["endpoint_status"], "voxel_incomplete")
+                self.assertEqual([t for t, _ in row["tau_curve"]], [0.5])
+                out.unlink()
+            rep = rsa.solve("square", L=32, seed=1221, boxes=1, times=[1, 1e6],
+                            max_active_cells=10000)
+            self.assertFalse(rep["complete"])
+            self.assertNotIn(1e6, [t for t, _ in rep["runs"][0]["curve"]])
+
     def test_bad_input(self):
         bad = [{'shape':{'kind':'polygon','vertices':[[0,0],[1,1],[3,0],[0,2]]}},
                {'boxes':0},{'L':0.1},{'times':[-5]},{'shape':'ellipse','backend':'cuda'},
@@ -91,7 +182,7 @@ class Interface(unittest.TestCase):
         self.assertIsNone(rep_und['mean_coverage'])
 
     def test_atlas_strategies_and_fallback(self):
-        leg = rsa.solve(root/'geometry/arrow.json', L=12, boxes=1, seed=42, poses=True)
+        leg = rsa.solve(root/'geometry/arrow.json', L=12, boxes=1, seed=42, poses=True, backend="cpu")
         self.assertTrue(leg['complete'])
         r_leg = leg['runs'][0]
         self.assertEqual(r_leg['requested_strategy'], 'standard')
@@ -107,7 +198,7 @@ class Interface(unittest.TestCase):
             self.assertFalse(r['strategy_fallback'])
 
         # Small box (L=6.0 -> nc=3 < 4 for unit-area arrow) must fall back to standard explicitly
-        leg6 = rsa.solve(root/'geometry/arrow.json', L=6, boxes=1, seed=42, poses=True)
+        leg6 = rsa.solve(root/'geometry/arrow.json', L=6, boxes=1, seed=42, poses=True, backend="cpu")
         fb6 = rsa.solve(root/'geometry/arrow.json', L=6, boxes=1, seed=42, poses=True, strategy='global')
         self.assertTrue(fb6['complete'])
         self.assertEqual(fb6['runs'][0]['requested_strategy'], 'global')
@@ -123,6 +214,10 @@ class Interface(unittest.TestCase):
             data=json.loads((Path(d)/'result.json').read_text())
             self.assertIsNone(data['standard_error'])
             self.assertTrue(summary['complete'])
+            self.assertEqual(summary['backend'], 'rf')
+            explicit = subprocess.check_output(
+                [sys.executable, root/"rsa.py", "--backend", "auto", "--boxes", "1"], cwd=d)
+            self.assertEqual(data, json.loads(explicit))
             self.assertEqual(summary['mean_coverage'],data['runs'][0]['coverage'])
             self.assertNotEqual(subprocess.run(cmd,cwd=d,capture_output=True).returncode,0)
 

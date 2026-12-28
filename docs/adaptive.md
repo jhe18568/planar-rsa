@@ -16,6 +16,12 @@ The adaptive solver maintains an envelope $E$ containing $F$. It draws a pose un
 
 For any current bound $f\le V\le L^2$, a weighted draw succeeds in $A$ with probability $|A|/V$. Imagine that each raw trial first triggers such a draw with probability $V/L^2$. Then the probability of accepting in $A$ on that trial is exactly $|A|/L^2$. This holds conditionally on every previous rejection, even if the partition changes. The skipped trials and the draw itself are counted by a geometric random variable with parameter $V/L^2$ on $1,2,\ldots$. A failed draw still counts. Discarding a cell is valid only when every pose in it is blocked, up to sets of zero measure. Reapplying the same argument after each acceptance gives the ideal RSA law.
 
+## Selecting a sampler and observing the process
+
+The [automatic choice](../USAGE.md#automatic-selection) is fixed before drawing the first proposal. For each fixed input and each admissible sampler, the conditional law of the next accepted pose is the same uniform law on $F$. Starting from the empty box and applying this identity after each acceptance gives the same law for the ordered poses and hence for the terminal coverage. Selecting the fastest *realization* after seeing the trials would require a different argument.
+
+For the standard particle solver, a time $t$ specifies $\mathrm{round}(t L^2)$ raw proposals. When $m$ equal cells of normalized measure $v$ remain active, each original trial reaches the active list with probability $p=mv/L^2$. An independent geometric draw counts the raw proposals up to and including that trial. The count uses the volume **before** the trial, including when the trial is rejected. Reading the coverage at additional counts leaves the sequence of poses unchanged.
+
 ## Physical time
 
 With a Poisson proposal rate of one per unit area, interarrival times are independent exponentials with rate $L^2$. If a waiting interval spans $w$ proposals, its duration has the conditional distribution

@@ -195,7 +195,33 @@ python3 rsa.py --shape geometry/arrow.json --backend rf --L 12 --boxes 4 --seed 
 python3 rsa.py --shape vc8 --backend cuda
 ```
 
-The default backend is `cpu`. Select the [adaptive CPU sampler](docs/adaptive.md) with `--backend rf` or `backend="rf"`. It uses the same shape files. Its clock is Poisson time with one proposal per unit area per time unit on average. The standard CPU sampler reports proposal counts per unit area. For the same seed these samplers can produce different accepted configurations. With a fixed sampler, enabling the adaptive clock does not change the accepted poses.
+### Automatic selection
+
+`solve()` and `rsa.py` default to `backend="auto"`. The result's `backend` field records the selected CPU sampler. The choice is made once per batch before any proposal. It is independent of the seed, observed coverage, requested time points and stopping outcome. No box is raced against another solver or retried to replace an incomplete run.
+
+| Unit-area geometry | CPU choice with GMP and MPFR available |
+|---|---|
+| Disk, one-disk hull or ellipse with aspect ratio exactly 1 | `rf` |
+| Other ellipse | `rf` at $L \ge 20$, otherwise `cpu` |
+| Convex circular-arc spline | `rf` at $L \ge 32$, otherwise `cpu` |
+| Convex hull of several disks | `cpu` |
+| Union consisting only of disks | `rf` for two or more disks, `cpu` for one |
+| Polygon, rounded polygon or other union | `rf` at $L \ge 12$, otherwise `cpu` |
+| Continuous polar Fourier curve | `rf` |
+| C-shaped tube or rectangular frame | `cpu` |
+
+These are performance heuristics based on single-core measurements. The fastest choice can vary with the machine and contour. The solver preserves the input geometry. A clean installation without the optional arithmetic libraries uses `cpu`. A specific Atlas strategy requires the standard CPU engine. An explicit active-cell limit requires `rf` and is never silently dropped. CUDA is opt-in.
+
+For reproducibility, set `backend="cpu"` or `backend="rf"` explicitly and record the source commit, strategy and seed. The native C++ and batch entry points keep their own algorithms. Selecting a different sampler can change the trajectory for the same seed.
+
+### Coverage curves
+
+`times` selects observations without changing the prefill, spatial random stream or stopping rule. The returned `time_basis` identifies the clock.
+
+- `proposal_density` applies to standard CPU particle runs, including Fourier curves. At $t$ the observation follows $\mathrm{round}(tL^2)$ original proposals. The voxel stage reconstructs the number of skipped proposals using a separate random stream.
+- `poisson_time` applies to [adaptive CPU sampling](docs/adaptive.md), Atlas unions and aperture shapes. Proposals arrive at rate $L^2$ per unit time.
+
+For a common time basis across shapes, specify `backend="rf"` where supported. A completed box retains its saturated coverage at later times. An incomplete box reports only observations supported by its simulated history.
 
 CUDA needs a compatible NVIDIA toolkit, a C++20 host compiler and the GMP and MPFR development libraries. To use several GPUs, pass `--gpus N` with `--backend cuda`. For an explicit compilation target, set the `ARCH` environment variable before the first build.
 
@@ -205,9 +231,9 @@ In Python, call `solve` from the checkout or add the checkout to your Python pat
 from rsa import solve
 
 r = solve("geometry/arrow.json", L=12, boxes=1, seed=42, poses=True, times=[1, 10])
-print(r["runs"][0]["accepted"])
+print(r["backend"], r["time_basis"], r["runs"][0]["accepted"])
 print(r["runs"][0]["poses"][0])  # x, y, angle in radians
-print(r["runs"][0]["curve"])     # proposal density, coverage
+print(r["runs"][0]["curve"])     # time, coverage
 ```
 
 | Command line | Python argument | Meaning and default |
@@ -217,13 +243,13 @@ print(r["runs"][0]["curve"])     # proposal density, coverage
 | `--L` | `L` | Side of the periodic square, default 16. Each particle is scaled to unit area. |
 | `--boxes` | `boxes` | Number of independent runs, default 4. |
 | `--seed` | `seed` | First seed, default 1. Subsequent boxes increment the seed by one. |
-| `--backend` | `backend` | `cpu` (default), `cuda`, or `rf` (adaptive CPU sampling). |
+| `--backend` | `backend` | `auto` (default), `cpu`, `rf` (adaptive CPU sampling), or `cuda`. |
 | `--jobs` | `jobs` | CPU concurrency, up to 4 boxes. |
 | `--gpus` | `gpus` | Number of visible GPUs to use, default 1 (`backend='cuda'` only). |
-| `--strategy` | `strategy` | Atlas Stage 2 voxel strategy: `standard` (default), `global`, `indexed`, or `single_owner`. Non-standard strategies apply only to CPU Atlas `union` shapes (`backend='cpu'`) and raise `ValueError` on other backends or engines. |
-| `--max-active-cells` | `max_active_cells` | Optional active-cell cap for `backend='rf'` non-disk shapes. Raises `ValueError` on `cpu`, `cuda`, or centered disks. |
+| `--strategy` | `strategy` | Atlas Stage 2 voxel strategy: `standard` (default), `global`, `indexed`, or `single_owner`. Non-standard strategies select CPU Atlas in `auto` and require a `union` shape. |
+| `--max-active-cells` | `max_active_cells` | Active-cell cap for non-disk shapes. In `auto` this selects `rf`. Raises `ValueError` on `cpu`, `cuda`, or centered disks. |
 | `--poses` | `poses=True` | Include the accepted poses in each box (`cpu` and `rf`). |
-| `--times 1 5 10` | `times=[1, 5, 10]` | Sample the coverage at these proposal densities (`cpu` and `rf`). |
+| `--times 1 5 10` | `times=[1, 5, 10]` | Sample coverage at the given values of the reported `time_basis`. |
 | `-o run.json` | — | Save the full report in a new file and print a summary. By default the full JSON goes to standard output. |
 
 ## Shape definitions
@@ -257,20 +283,21 @@ This deliberately small cell budget exercises the resource limit. The command re
 
 ## Reading the output
 
-For `python3 rsa.py --shape disk --boxes 1`, one example result is
+For `python3 rsa.py --shape disk --boxes 1` with adaptive sampling available, one example result is
 
 ```json
 {
   "shape": "disk",
-  "backend": "cpu",
+  "backend": "rf",
   "L": 16,
   "boxes": 1,
   "complete": true,
-  "mean_coverage": 0.54296875,
+  "mean_coverage": 0.5390625,
   "standard_error": null,
   "runs": [
-    {"seed": 1, "accepted": 139, "coverage": 0.54296875,
-     "status": "voxel_eliminated_fp64", "remaining_cells": 0}
+    {"seed": 1, "accepted": 138, "coverage": 0.5390625,
+     "status": "exact_arc_saturated", "remaining_cells": 0,
+     "engine_path": "disk_exact_arc", "complete": true}
   ]
 }
 ```

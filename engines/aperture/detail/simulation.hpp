@@ -419,11 +419,6 @@ static SimResult run_single_task(const KeyholeShape& sh, const SimTask& task) {
         res.tau_99 = qtau_rat(99, 100);
         res.tau_995 = qtau_rat(995, 1000);
         res.tau_last = insert_taus.back();
-        for (double tm : miles) {
-            auto it = std::upper_bound(insert_taus.begin(), insert_taus.end(), tm);
-            const size_t cnt = static_cast<size_t>(it - insert_taus.begin());
-            res.tau_curve.push_back({tm, static_cast<double>(cnt) / area_box});
-        }
         if (task.dump_late_taus) {
             const size_t start_i = std::min(nf, static_cast<size_t>(std::floor(std::clamp(task.late_tau_frac, 0.0, 1.0) * static_cast<double>(nf))));
             res.late_tau_start_idx = static_cast<int>(start_i);
@@ -473,6 +468,15 @@ static SimResult run_single_task(const KeyholeShape& sh, const SimTask& task) {
         if (res.overlap_pairs > 0) {
             res.endpoint_status = "overlap_audit_failed";
         }
+    }
+
+    // Only a saturated box supports extending the curve indefinitely.
+    const bool saturated = res.endpoint_status == "voxel_eliminated_fp64" && res.overlap_pairs <= 0;
+    const double last_known = insert_taus.empty() ? 0.0 : insert_taus.back();
+    for (double tm : miles) {
+        if (!saturated && tm > last_known) break;
+        const auto cnt = std::upper_bound(insert_taus.begin(), insert_taus.end(), tm) - insert_taus.begin();
+        res.tau_curve.emplace_back(tm, static_cast<double>(cnt) / area_box);
     }
 
     if (task.dump_poses) {

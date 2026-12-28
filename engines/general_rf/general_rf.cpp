@@ -186,7 +186,7 @@ int cmd_run_batch(const std::string& cfg_path, const std::string& out_path, int 
         c.dump_events = tj.find("dump_events") && tj.at("dump_events").as_bool();
         if (const auto* ml = tj.find("max_subdiv_levels")) {
             const int64_t v = ml->as_int64();
-            if (v < 1 || v > 126) throw std::invalid_argument("max_subdiv_levels must be in [1,126]");
+            if (v < 1 || v > rf::EnvelopePolicy::max_depth) throw std::invalid_argument("max_subdiv_levels must be in [1,126]");
             c.max_subdiv_levels = static_cast<int>(v);
         }
         if (const auto* mc = tj.find("max_active_cells")) {
@@ -205,7 +205,7 @@ int cmd_run_batch(const std::string& cfg_path, const std::string& out_path, int 
         }
         if (const auto* sm = tj.find("split_misses_fine")) {
             const int64_t v = sm->as_int64();
-            if (v < 1 || v > 255) throw std::invalid_argument("split_misses_fine must be in [1,255]");
+            if (v < 1 || v > rf::EnvelopePolicy::max_misses) throw std::invalid_argument("split_misses_fine must be in [1,255]");
             c.split_misses_fine = static_cast<int>(v);
         }
         if (const auto* pt = tj.find("prune_trigger_cells")) {

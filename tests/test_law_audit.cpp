@@ -202,6 +202,104 @@ void test_union_corner_cache_regression() {
     std::cout << "  PASS: scratch_delta_ preserved bit-for-bit across corner_owner_covers!\n";
 }
 
+// Reconstruct each production draw in a second solver. The separate raw-rain
+// test below also checks the geometry against exhaustive periodic pair tests.
+void test_replay_policy(const sphero_rsa::ShapeDef& square) {
+    using Solver = rf::AdaptiveEnvelopeSolver<rf::ShapeDefAdapter>;
+    const auto disk = sphero_rsa::build_disk_hull_shape("disk", {{0,0,1}}, kTwoPi);
+    unsigned exercised = 0;
+    auto run = [&](int depth, size_t capacity, const std::string& failure,
+                   bool prefill = false, bool lattice = false) {
+        rf::SolverConfig cfg;
+        cfg.L = lattice ? 4 * std::sqrt(2.) * disk_rf::disk_diameter() : 8.;
+        cfg.seed = 1200;
+        cfg.tau_prefill = prefill ? 4. : 0.;
+        cfg.max_subdiv_levels = depth;
+        cfg.max_active_cells = capacity;
+        const rf::ShapeDefAdapter adapter{lattice ? disk : square};
+        Solver production(adapter), replay(adapter);
+        production.init(cfg);
+        replay.init(cfg);
+        if (lattice) {
+            // The equal-spacing disk lattice has covering radius one
+            // diameter. Only isolated tangencies remain. Exercise the
+            // general envelope here, not the specialized arc clipper.
+            for (int i = 0; i < 4; ++i) for (int j = 0; j < 4; ++j) {
+                const double x = (i + .17) * cfg.L / 4, y = (j + .21) * cfg.L / 4;
+                production.place_external_pose(x, y, 0);
+                replay.place_external_pose(x, y, 0);
+            }
+        }
+        bool seeded = false;
+        size_t prefill_draws = 0;
+        unsigned checks = 0;
+        size_t draws = 0;
+        auto compare = [&](const Solver::ReplayOutcome& a) {
+            ++draws;
+            const bool uniform = a.cell_id < 0;
+            if (uniform) ++prefill_draws;
+            if (prefill && !uniform && !seeded) {
+                require(replay.trigger_stage2_seed(), "stage transition");
+                seeded = true;
+            }
+            // Only the limit case needs a cell ID to resolve shared faces.
+            auto b = replay.replay_external_proposal(a.pose.x, a.pose.y, a.pose.theta,
+                                                      uniform, lattice ? a.cell_id : -1);
+            require(b.in_envelope && a.cell_id == b.cell_id && a.checks == b.checks &&
+                    a.verdict == b.verdict && a.accepted == b.accepted &&
+                    a.clean_col == b.clean_col && a.killed_lazily == b.killed_lazily &&
+                    a.error == b.error && a.error_status == b.error_status &&
+                    a.detail_reason == b.detail_reason &&
+                    production.live_cells_count() == replay.live_cells_count() &&
+                    production.placed().size() == replay.placed().size(),
+                    "production/replay divergence at draw " + std::to_string(draws));
+            checks |= a.checks;
+        };
+        if (lattice) {
+            rf::StepOutcome step;
+            do {
+                step = production.sample_next_step(false, true, nullptr, compare);
+            } while (step.accepted);
+            require(step.error && step.error_status == "envelope_incomplete" &&
+                    step.detail_reason == failure, "lattice precision limit");
+        } else {
+            cfg.dump_poses = true;
+            const auto observed = production.solve_observed(cfg, compare);
+            const auto result = Solver(adapter).solve(cfg);
+            require(prefill_draws == (prefill ? 256u : 0u) && seeded == prefill, "uniform stage length");
+            require(result.is_complete() == failure.empty() && result.fallback_reason == failure &&
+                    result.endpoint_status == observed.endpoint_status &&
+                    result.remaining_live_cells == production.live_cells_count() &&
+                    result.envelope_draws == draws && result.poses.size() == replay.placed().size(),
+                    "solve/replay endpoint");
+            for (size_t i = 0; i < result.poses.size(); ++i) {
+                const auto& p = result.poses[i];
+                const auto& q = replay.placed()[i];
+                require(p.x == q.x && p.y == q.y && p.theta == q.theta, "solve/replay pose");
+            }
+        }
+        exercised |= checks;
+        if (!failure.empty()) {
+            require((checks & Solver::Rescue) && production.live_cells_count() > 0,
+                    "failed refinement must remain unresolved");
+        } else {
+            require(production.live_cells_count() == 0, "unexpected surviving cell");
+            if (capacity == 850) require(checks & Solver::Retry, "cap recovery not exercised");
+        }
+        std::cout << "  paired draws=" << draws << " depth=" << depth << " cells=" << capacity
+                  << " outcome=" << (failure.empty() ? "complete" : failure) << '\n';
+    };
+    run(120, 2000000, "");
+    run(120, 2000000, "", true);
+    run(6, 2000000, "max_subdiv_levels");
+    run(120, 576, "max_active_cells");
+    run(120, 850, "");
+    run(120, 2000000, "fp64_resolution_limit", false, true);
+    require(exercised == (Solver::Lazy | Solver::Pair | Solver::Strong | Solver::Local |
+                          Solver::Sweep | Solver::Split | Solver::Rescue | Solver::Retry),
+            "unexercised envelope decision");
+}
+
 // ============================================================================
 // Test 3: Exact Same-Raw-Proposal-Stream Coupling vs Brute-Force Naive RSA
 // ============================================================================
@@ -242,6 +340,7 @@ void run_exact_stream_replay_shape(
             if (use_stage1_switch && p == switch_to_stage2_at) {
                 require(solver.trigger_stage2_seed(), name + ": trigger_stage2_seed failed");
             }
+            // Extra sweep stress for the independent raw-rain oracle only.
             if (!use_stage1_switch && p == n_props_per_box / 2) {
                 solver.force_prune_dead_cells();
             }
@@ -616,6 +715,7 @@ int main() {
     const auto pf_geom = rsa_input::make_polar_fourier_rsa_geom(
         rsa_fourier::make_polar_fourier_shape("fourier_trefoil", 1.0, {{3, 0.18, 0.0}}, true));
 
+    test_replay_policy(sq_sh);
     std::cout << "[Law Audit 3] Exact Same-Raw-Proposal-Stream Coupling vs Brute-Force Naive Serial RSA (seeds 920000+)...\n" << std::flush;
     run_exact_stream_replay_shape("Square 2pi", rf::ShapeDefAdapter{sq_sh}, 8.0, 8, 920000, 120000, 256);
     run_exact_stream_replay_shape("Ellipse ar=1.85", rf::ShapeDefAdapter{ell_sh}, 8.0, 8, 920100, 100000, 256);

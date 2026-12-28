@@ -6,16 +6,17 @@ Random sequential adsorption of rigid particles in two dimensions. The C++ and C
 
 ![A concave particle, the first 20 accepted particles and the final packing in a periodic square](examples/adsorption.svg)
 
-One realization of the [arrow](geometry/arrow.json) in a square of side 12. Each particle has unit area. The final configuration contains 73 particles and covers 73/144 of the square.
+One realization of the [arrow](geometry/arrow.json) in a square of side 12, using `--backend cpu --seed 42`. Each particle has unit area. The final configuration contains 73 particles and covers 73/144 of the square.
 
 ## Run the example
 
-On Linux, install a C++20 compiler with OpenMP, GNU Make, Boost headers and Python 3.9 or later. The Python interface uses the standard library and compiles the selected solver on first use.
+On Linux, install a C++20 compiler with OpenMP, GNU Make, Boost headers and Python 3.9 or later. The Python interface uses the standard library and compiles the selected solver on first use. Install the GMP and MPFR development packages to enable all CPU algorithms.
 
 ```sh
 git clone https://github.com/jhe18568/planar-rsa.git
 cd planar-rsa
-python3 rsa.py --shape geometry/arrow.json --L 12 --boxes 1 --seed 42 --poses -o arrow-run.json
+python3 rsa.py --shape disk --L 32 --boxes 8
+python3 rsa.py --shape geometry/arrow.json --backend cpu --L 12 --boxes 1 --seed 42 --poses -o arrow-run.json
 ```
 
 For independent boxes, pass a shape directly to Python. Here the vertices of a convex polygon are listed counterclockwise.
@@ -26,25 +27,25 @@ from rsa import solve
 triangle = {"kind": "polygon", "vertices": [[0, 0], [2, 0], [0.6, 1]]}
 result = solve(triangle, L=20, boxes=8, seed=42)
 if result["complete"]:
-    print(result["mean_coverage"], result["standard_error"])
+    print(result["backend"], result["mean_coverage"], result["standard_error"])
 else:
     print([box["status"] for box in result["runs"]])
 ```
 
 The standard error measures variation across finite boxes. To study finite-size effects, repeat the calculation at different box lengths.
 
-## Adaptive sampling on the CPU
+## Choosing a sampler
 
-Choose `backend="rf"` to sample the available space adaptively. The disk solver clips cells along circular arcs. For rotating shapes, several particles can rule out a region of positions and angles together. Install the GMP and MPFR development libraries (`libgmp-dev` and `libmpfr-dev` on Ubuntu).
+Python and the command line default to `auto`. The solver uses the particle geometry and box size to choose a CPU algorithm before the first proposal. Disks use circular-arc clipping when GMP and MPFR are available. For rotating shapes, the adaptive sampler can eliminate a region of positions and angles blocked by several particles together. Small boxes and some convex shapes can run faster with standard sampling.
 
 ```python
 from rsa import solve
 
-result = solve("square", L=32, boxes=4, seed=42, backend="rf", times=[1, 10])
-print(result["complete"], result["mean_coverage"], result["standard_error"])
+result = solve("square", L=32, boxes=4, seed=42, times=[1, 10])
+print(result["backend"], result["time_basis"], result["mean_coverage"])
 ```
 
-The default is `cpu`. A change of sampler can change the trajectory for a fixed seed. See [the sampling law and physical clock](docs/adaptive.md) and [how to interpret the output](USAGE.md#reading-the-output).
+The result records the chosen sampler. To reproduce a trajectory, fix the seed and specify `backend="cpu"` or `backend="rf"`. Request CUDA explicitly with `backend="cuda"`. See the [selection rules and clocks](USAGE.md#automatic-selection) and [sampling law](docs/adaptive.md).
 
 ## Use the solvers directly
 

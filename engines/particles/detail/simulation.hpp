@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../common/periodic_pairs.hpp"
+#include "../../disk_rf/poisson_clock.hpp"
 #include "sampling.hpp"
 #include "voxel.hpp"
 
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -61,10 +63,18 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
         return grid.evaluate_trial(geom, placed, x, y, th, ct, st);
     };
 
-    // Prepare sorted tau milestones
+    // This backend observes coverage after round(tau * L^2) original trials.
+    // The observation stream never supplies marks to the spatial sampler.
     std::vector<double> miles = task.tau_milestones;
     std::sort(miles.begin(), miles.end());
     size_t next_mile = 0;
+    disk_rf::Rng64 count_rng(task.seed ^ 0x5A5A5A5AA5A5A5A5ULL);
+    disk_rf::StepClockAccum count;
+    auto observe_through = [&](long double n) {
+        while (next_mile < miles.size() && std::round(miles[next_mile] * area_box) <= n) {
+            res.tau_curve.emplace_back(miles[next_mile++], static_cast<double>(placed.size()) / area_box);
+        }
+    };
 
     // ------------------------------------------------------------------------
     // Stage 1: Fast Uniform RSA Prefill up to tau_prefill
@@ -89,26 +99,16 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
         }
         int acc_pid = -1;
         if (ev.verdict == PairVerdict::Disjoint) {
+            if (next_mile < miles.size()) observe_through(props);
             acc_pid = static_cast<int>(placed.size());
             placed.push_back({x, y, th, ct, st});
             grid.insert(acc_pid, x, y);
         }
         if constexpr (kObserve) obs.on_stage1_trial(props, x, y, th, ev.verdict, ev.killer_pid, acc_pid);
 
-        if (next_mile < miles.size()) {
-            uint64_t m_props = static_cast<uint64_t>(std::llround(miles[next_mile] * area_box));
-            if (props + 1 >= m_props) {
-                res.tau_curve.push_back({miles[next_mile], static_cast<double>(placed.size()) / area_box});
-                ++next_mile;
-            }
-        }
     }
-    if (!hit_undecided) {
-        while (next_mile < miles.size()) {
-            res.tau_curve.push_back({miles[next_mile], static_cast<double>(placed.size()) / area_box});
-            ++next_mile;
-        }
-    }
+    count.wait_ld = props - (hit_undecided ? 1 : 0);
+    observe_through(count.wait_ld);
 
     auto t_pre_end = std::chrono::steady_clock::now();
     res.prefill_accepted = static_cast<int>(placed.size());
@@ -144,6 +144,7 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
         double hx = 0.5 * dx_v;
         double hy = 0.5 * dy_v;
         double ht = is_disk ? 0.0 : (0.5 * dt_v);
+        double cell_fraction = 1.0 / (static_cast<double>(nx) * ny * nt);
 
         double h_xy = std::hypot(hx, hy);
         double delta_sweep = h_xy + (is_disk ? 0.0 : (2.0 * r_max * std::sin(0.5 * ht)));
@@ -241,6 +242,13 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
 
             while (!active.empty() && streak < max_streak) {
                 const uint64_t active_before = active.size();
+                // A full-box trial hits a live cell with probability p. The
+                // gap to this draw is geometric(p), including the draw itself.
+                // Charge even a rejected draw, before removing any cells.
+                if (next_mile < miles.size()) {
+                    count.record_envelope_draw(active_before * cell_fraction, 1.0, count_rng);
+                    observe_through(count.wait_ld - 1.0L);
+                }
                 uint64_t idx = rng.uniform_u64(active_before);
                 const Voxel v = active[idx];
                 double x = v.xc + (2.0 * rng.uniform01() - 1.0) * hx;
@@ -518,6 +526,7 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
             }
 
             active.swap(next_active);
+            cell_fraction /= mult;
             hx = nhx;
             hy = nhy;
             ht = nht;
@@ -595,6 +604,11 @@ inline SimResult run_engine(const Geom& geom, const SimTask& task, Observer&& ob
             res.endpoint_status = "undecided_geometry";
         }
     }
+
+    if (res.endpoint_status == "voxel_eliminated_fp64" && res.overlap_pairs <= 0)
+        observe_through(std::numeric_limits<long double>::infinity());
+    else if (!hit_undecided)
+        observe_through(count.wait_ld);
 
     if (task.dump_poses) {
         res.poses = std::move(placed);

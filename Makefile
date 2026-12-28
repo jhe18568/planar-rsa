@@ -9,6 +9,13 @@ FLAGS = -std=c++20 -fopenmp -O3 -march=native -Wall -Wextra
 FP = -fno-fast-math -ffp-contract=off
 .PHONY: all demo test check native-examples native-check reference-check global-clock-check voxel-check fourier-check continuous-check chirality aperture barrier cuda native native-cpu disk-rf-check general-rf-check law-audit-check
 all: build/particles build/unions build/atlas build/aperture
+# A clean checkout can run the standard CPU solvers without the optional
+# adaptive arithmetic libraries. Probe only these dependencies, never a run.
+.PHONY: rf-libraries
+rf-libraries:
+	@printf '%s\n' '#include <gmp.h>' '#include <mpfr.h>' 'int main() {}' | \
+	  $(CXX) $(FLAGS) -x c++ - -lmpfr -lgmp -o /dev/null >/dev/null 2>&1 \
+	  && echo yes || echo no
 build:
 	mkdir -p $@
 build/particles: engines/particles/spheropolygon_rsa.cpp | build

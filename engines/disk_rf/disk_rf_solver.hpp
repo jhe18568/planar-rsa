@@ -582,8 +582,9 @@ public:
         std::vector<double> miles = cfg.tau_milestones;
         std::sort(miles.begin(), miles.end());
         size_t next_mile = 0;
+        const bool track_clock = cfg.track_clock || cfg.dump_events || !miles.empty();
 
-        if (cfg.dump_events && cfg.track_clock) {
+        if (cfg.dump_events) {
             res.events.reserve(static_cast<size_t>(0.65 * area_box_) + 64);
         }
 
@@ -595,7 +596,7 @@ public:
         std::string status = "exact_arc_saturated";
 
         while (true) {
-            StepOutcome step = sample_next_step(cfg.track_clock, true);
+            StepOutcome step = sample_next_step(track_clock, true);
             if (step.error) {
                 status = step.error_status;
                 break;
@@ -603,7 +604,7 @@ public:
             if (!step.accepted) {
                 break;
             }
-            if (cfg.track_clock) {
+            if (track_clock) {
                 const long double next_tau_ld = cur_tau_ld + step.delta_tau_ld;
                 const int prev_n = static_cast<int>(placed_.size()) - 1;
                 while (next_mile < miles.size() && static_cast<long double>(miles[next_mile]) < next_tau_ld) {
@@ -635,14 +636,6 @@ public:
             }
         }
 
-        if (cfg.track_clock && status == "exact_arc_saturated") {
-            const double fin_cov = static_cast<double>(placed_.size()) / area_box_;
-            while (next_mile < miles.size()) {
-                res.tau_curve.push_back({miles[next_mile], fin_cov});
-                ++next_mile;
-            }
-        }
-
         auto t_solve_end = std::chrono::steady_clock::now();
         res.solve_wall_s = std::chrono::duration<double>(t_solve_end - t_init_end).count();
 
@@ -668,6 +661,14 @@ public:
             }
         }
         auto t_aud_end = std::chrono::steady_clock::now();
+
+        if (track_clock && status == "exact_arc_saturated") {
+            const double fin_cov = static_cast<double>(placed_.size()) / area_box_;
+            while (next_mile < miles.size()) {
+                res.tau_curve.push_back({miles[next_mile], fin_cov});
+                ++next_mile;
+            }
+        }
 
         res.endpoint_status = status;
         res.final_accepted = static_cast<int>(placed_.size());

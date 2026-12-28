@@ -170,7 +170,7 @@ def _cpu(shape, engine, L, boxes, seed, jobs, poses, times, strategy, tmp,
             options["max_active_cells"] = max_active_cells
         options["track_clock"] = bool(times)
     else:
-        options["tau_prefill"] = max([32., *times])
+        options["tau_prefill"] = 32.0
         if engine == "atlas":
             options["voxel_strategy"] = strategy
 
@@ -245,8 +245,6 @@ def _summarize(rows, shape_id, L, boxes, seed, backend, poses, times):
                 raise RuntimeError("wrong number of particle poses")
         if times:
             rec["curve"] = row.get("tau_curve", [])
-            if backend == "rf" and row["complete"] and [p[0] for p in rec["curve"]] != times:
-                raise RuntimeError("missing coverage measurements")
         runs.append(rec)
     values = [r["coverage"] for r in runs]
     complete_statuses = (("exact_arc_saturated", "exact_envelope_saturated")
@@ -256,6 +254,8 @@ def _summarize(rows, shape_id, L, boxes, seed, backend, poses, times):
                    and not r.get("needs_fallback", False)
                    and r.get("undecided_trials", 0) == 0
                    and r.get("undecided_pairs", 0) == 0 for r in runs)
+    if complete and times and any([p[0] for p in r["curve"]] != times for r in runs):
+        raise RuntimeError("missing coverage measurements")
     return dict(shape=shape_id, backend=backend, L=L, boxes=boxes, complete=complete,
                 mean_coverage=statistics.fmean(values) if complete else None,
                 standard_error=statistics.stdev(values)/math.sqrt(boxes)
@@ -263,15 +263,45 @@ def _summarize(rows, shape_id, L, boxes, seed, backend, poses, times):
 
 
 STRATEGIES = ("standard", "global", "indexed", "single_owner")
-BACKENDS = ("cpu", "cuda", "rf")
+BACKENDS = ("auto", "cpu", "cuda", "rf")
 
 
-def solve(shape="disk", *, L=16, boxes=4, seed=1, aspect=None, backend="cpu",
+def _prefer_rf(shape, L):
+    """Static CPU cost heuristic for unit-area shapes. Never inspect a trajectory."""
+    kind = shape["kind"]
+    if kind == "disk_hull":
+        # A single disk has a dedicated arc clipper. A hull of several
+        # disks is a convex body, unlike the union of the same disks.
+        return len(shape["disks"]) == 1
+    if kind == "ellipse":
+        return shape["ar"] == 1 or L >= 20
+    if kind == "arc_spline":
+        return L >= 32
+    if kind == "union" and all(p["kind"] == "disk" for p in shape["primitives"]):
+        return len(shape["primitives"]) > 1
+    if kind == "polar_fourier":
+        return True
+    return L >= 12
+
+
+def _auto_backend(shape, engine, L, strategy, max_active_cells):
+    if max_active_cells is not None:
+        if strategy != "standard":
+            raise ValueError("an Atlas strategy cannot be combined with max_active_cells")
+        return "rf"  # A user-specified resource bound must never be ignored.
+    if engine == "aperture" or strategy != "standard" or not _prefer_rf(shape, L):
+        return "cpu"
+    if not (ROOT / "build/general_rf").is_file() and _run(["make", "-s", "rf-libraries"]).strip() == "no":
+        return "cpu"
+    return "rf"
+
+
+def solve(shape="disk", *, L=16, boxes=4, seed=1, aspect=None, backend="auto",
           jobs=4, gpus=1, poses=False, times=(), strategy="standard",
           max_active_cells=None):
     """Simulate independent unit-area RSA boxes. See USAGE.md for inputs and output fields."""
     if backend not in BACKENDS:
-        raise ValueError("backend must be cpu, cuda, or rf")
+        raise ValueError(f"backend must be one of {', '.join(BACKENDS)}")
     if strategy not in STRATEGIES:
         raise ValueError(f"strategy must be one of {', '.join(STRATEGIES)}")
     if not _number(L) or L <= 0:
@@ -285,16 +315,18 @@ def solve(shape="disk", *, L=16, boxes=4, seed=1, aspect=None, backend="cpu",
     times = sorted(set(times))
     if backend == "cuda" and (poses or times):
         raise ValueError("use the CPU or RF backend for poses and custom time points")
-    if backend != "cpu" and strategy != "standard":
+    if backend not in ("auto", "cpu") and strategy != "standard":
         raise ValueError("voxel strategies other than 'standard' require backend='cpu'")
     if backend != "cuda" and gpus != 1:
         raise ValueError("specify backend='cuda' for multiple GPUs")
     if max_active_cells is not None:
-        if backend != "rf":
-            raise ValueError("max_active_cells is supported only with backend='rf'")
+        if backend not in ("auto", "rf"):
+            raise ValueError("max_active_cells requires the adaptive CPU solver")
         if type(max_active_cells) is not int or not 1 <= max_active_cells <= 2**31 - 1:
             raise ValueError("max_active_cells must be in [1, 2147483647]")
     obj, engine = _geometry(shape, aspect, backend == "cuda")
+    if backend == "auto":
+        backend = _auto_backend(obj, engine, L, strategy, max_active_cells)
     if backend == "rf" and engine == "aperture":
         raise ValueError(f"{obj['kind']} is not supported by backend='rf'; use backend='cpu'")
     if strategy != "standard" and engine != "atlas":
@@ -308,7 +340,10 @@ def solve(shape="disk", *, L=16, boxes=4, seed=1, aspect=None, backend="cpu",
         else:
             _run(["make", "-s", "-C", CUDA, "voxel_strict_gpu"])
             rows = _voxel(CUDA/"voxel_strict_gpu", obj, L, boxes, seed, gpus, Path(run))
-    return _summarize(rows, obj["id"], L, boxes, seed, backend, poses, times)
+    result = _summarize(rows, obj["id"], L, boxes, seed, backend, poses, times)
+    if times:
+        result["time_basis"] = "proposal_density" if engine == "particles" else "poisson_time"
+    return result
 
 
 def main():
@@ -320,15 +355,15 @@ def main():
     p.add_argument("--boxes", type=int, default=4, help="number of independent boxes")
     p.add_argument("--seed", type=int, default=1, help="first seed")
     p.add_argument("--jobs", type=int, default=4, help="concurrent CPU boxes, up to four")
-    p.add_argument("--backend", choices=list(BACKENDS), default="cpu",
-                   help="cpu (default), cuda, or rf (opt-in exact rejection-free / adaptive-envelope CPU backend)")
+    p.add_argument("--backend", choices=BACKENDS, default="auto",
+                   help="auto (default) selects a CPU sampler by geometry and box size; cpu, rf or cuda pins it")
     p.add_argument("--gpus", type=int, default=1, help="number of CUDA devices")
     p.add_argument("--strategy", choices=list(STRATEGIES), default="standard",
                    help="Atlas Stage 2 voxel strategy (standard default; global/indexed/single_owner opt-in for CPU union shapes)")
     p.add_argument("--max-active-cells", type=int, default=None,
-                   help="adaptive-envelope active cell cap (opt-in backend='rf' non-disk shapes only)")
+                   help="require adaptive CPU sampling with this active-cell cap (non-disk shapes only)")
     p.add_argument("--poses", action="store_true", help="include [x,y,angle] for each accepted particle")
-    p.add_argument("--times", type=float, nargs="+", help="return coverage at these proposal densities")
+    p.add_argument("--times", type=float, nargs="+", help="sample coverage at these times (see time_basis in the output)")
     p.add_argument("-o", "--output", type=Path, help="save the full JSON report to a file")
     a = vars(p.parse_args())
     dest = a.pop("output")

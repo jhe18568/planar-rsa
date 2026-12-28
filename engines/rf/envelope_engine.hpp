@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,7 @@ namespace rf {
 
 template <class Adapter>
 class AdaptiveEnvelopeSolver {
+    using Policy = EnvelopePolicy;
 public:
     using PlacedPose = typename Adapter::PlacedPose;
     using ProbeState = typename Adapter::ProbeState;
@@ -41,10 +43,10 @@ public:
         r_in_ = adapter_.r_in();
         theta_per_ = adapter_.theta_period();
         is_disk_ = adapter_.is_centered_disk();
-        max_levels_ = std::min(cfg.max_subdiv_levels, 126);
+        max_levels_ = std::min(cfg.max_subdiv_levels, Policy::max_depth);
         max_active_ = cfg.max_active_cells;
-        split_misses_fine_ = std::max(1, cfg.split_misses_fine);
-        prune_trigger_ = std::max<size_t>(4096, cfg.prune_trigger_cells);
+        split_misses_fine_ = std::clamp(cfg.split_misses_fine, 1, Policy::max_misses);
+        prune_trigger_ = std::max(Policy::min_sweep, cfg.prune_trigger_cells);
 
         rng_ = Rng64(cfg.seed ^ 0xA5A5A5A55A5A5A5AULL);
         clock_rng_ = Rng64(cfg.seed ^ 0x5A5A5A5AA5A5A5A5ULL);
@@ -53,6 +55,20 @@ public:
         placed_.clear();
         peak_live_cells_ = live_cells_ = 0;
 
+        envelope_draws_ = 0;
+        clean_accepts_ = 0;
+        dirty_accepts_ = 0;
+        lazy_cell_kills_ = 0;
+        column_inscribed_kills_ = 0;
+        ball_cell_kills_ = 0;
+        corner_cell_kills_ = 0;
+        multi_owner_kills_ = 0;
+        local_prove_kills_ = 0;
+        prune_passes_ = 0;
+        point_rejects_ = 0;
+        cell_splits_ = 0;
+        child_pruned_ = 0;
+        degenerate_empty_ = false;
         fallback_reason_.clear();
         if (adapter_.is_extreme_scale()) {
             fallback_reason_ = "extreme_scale";
@@ -66,7 +82,6 @@ public:
             degenerate_empty_ = true;
             return;
         }
-        degenerate_empty_ = false;
 
         adapter_.on_solver_init(L_, max_levels_);
 
@@ -169,23 +184,11 @@ public:
         }
 
         nbs_scratch_.reserve(64);
-        envelope_draws_ = 0;
-        clean_accepts_ = 0;
-        dirty_accepts_ = 0;
-        lazy_cell_kills_ = 0;
-        column_inscribed_kills_ = 0;
-        ball_cell_kills_ = 0;
-        corner_cell_kills_ = 0;
-        multi_owner_kills_ = 0;
-        local_prove_kills_ = 0;
-        prune_passes_ = 0;
-        point_rejects_ = 0;
-        cell_splits_ = 0;
-        child_pruned_ = 0;
     }
 
     // Legacy 5-argument init overload for compatibility with existing test harnesses.
-    void init(double L, uint64_t seed, int max_levels = 120, size_t max_active = 2000000, int split_misses_fine = 2) {
+    void init(double L, uint64_t seed, int max_levels = Policy::default_depth,
+              size_t max_active = Policy::default_active, int split_misses_fine = Policy::fine_misses) {
         SolverConfig cfg;
         cfg.L = L;
         cfg.seed = seed;
@@ -202,6 +205,11 @@ public:
         place_particle(adapter_.make_placed(wx, wy, wt));
     }
 
+    enum Check : unsigned {
+        Lazy = 1u, Pair = 2u, Strong = 4u, Local = 8u, Sweep = 16u,
+        Split = 32u, Rescue = 64u, Retry = 128u
+    };
+
     struct ReplayOutcome {
         bool in_envelope = false;
         bool clean_col = false;
@@ -209,31 +217,31 @@ public:
         bool accepted = false;
         bool error = false;
         PairVerdict verdict = PairVerdict::Overlap;
+        unsigned checks = 0;
+        int cell_id = -1;
+        // A lazily removed cell consumes no spatial marks. Its center
+        // identifies the cell for replay, not an attempted deposition.
+        Pose3 pose{};
+        std::string error_status, detail_reason;
     };
 
-    // Exact-stream coupling helper: feeds an externally generated raw uniform
-    // proposal (x, y, theta) directly through THIS solver's live envelope,
-    // lazy/multi-owner/corner/local-prove/split elimination cascade, and
-    // Sterbenz collision kernel, so an independent naive serial RSA reference
-    // can assert 0 false deletions and 0 collision mismatches on the EXACT
-    // same proposal stream.
-    ReplayOutcome replay_external_proposal(double x, double y, double theta, bool allow_stage1_grid_only = false) {
+    // External proposals locate their own cell. Once located, all decisions
+    // and mutations use the same code as the production sampler.
+    ReplayOutcome replay_external_proposal(double x, double y, double theta,
+                                           bool allow_stage1_grid_only = false, int sampled_cell = -1) {
         ReplayOutcome ro;
+        if (!fallback_reason_.empty()) {
+            ro.error = true;
+            ro.detail_reason = fallback_reason_;
+            ro.error_status = initial_failure_status();
+            return ro;
+        }
+        if (degenerate_empty_) return ro;
         const double px = wrap_periodic(x, L_);
         const double py = wrap_periodic(y, L_);
         const double pt = wrap_periodic(theta, theta_per_);
 
-        if (allow_stage1_grid_only) {
-            ro.in_envelope = true;
-            adapter_.init_probe(px, py, pt, probe_scratch_);
-            int killer_pid = -1;
-            ro.verdict = evaluate_probe_direct(probe_scratch_, -1, killer_pid);
-            if (ro.verdict == PairVerdict::Disjoint) {
-                place_particle_grid_only(adapter_.finalize_probe(probe_scratch_));
-                ro.accepted = true;
-            }
-            return ro;
-        }
+        if (allow_stage1_grid_only) return prefill_proposal({px, py, pt});
 
         const int ix = std::clamp(static_cast<int>(px * inv_h0_), 0, nx_ - 1);
         const int iy = std::clamp(static_cast<int>(py * inv_h0_), 0, ny_ - 1);
@@ -242,128 +250,35 @@ public:
         int cid = -1;
         const double eps_xy = 64.0 * std::numeric_limits<double>::epsilon() * (1.0 + L_);
         const double eps_t = 64.0 * std::numeric_limits<double>::epsilon() * (1.0 + theta_per_);
+        // A raw mark has no cell ID. Prefer an interior match over a padded
+        // neighbor. A recorded draw also has its original cell ID: rounding
+        // the mark onto a shared face can erase which side generated it.
+        double closest = std::numeric_limits<double>::infinity();
         for (int c = col_head_[static_cast<size_t>(col)]; c != -1; c = cells_[static_cast<size_t>(c)].col_next) {
             const Cell& cell = cells_[static_cast<size_t>(c)];
             const double hx = hx_tbl_[cell.lx];
             const double hy = hx_tbl_[cell.ly];
             const double ht = is_disk_ ? theta_per_ : ht_tbl_[cell.lt];
-            if (std::abs(px - cell.xc) <= hx + eps_xy &&
-                std::abs(py - cell.yc) <= hy + eps_xy &&
-                (is_disk_ || std::abs(pt - cell.tc) <= ht + eps_t)) {
+            const double dxy = std::max(std::abs(px - cell.xc) - hx, std::abs(py - cell.yc) - hy);
+            const double dt = is_disk_ ? -ht : std::abs(pt - cell.tc) - ht;
+            const double distance = std::max(dxy, dt);
+            if (dxy <= eps_xy && dt <= eps_t && distance < closest &&
+                (sampled_cell < 0 || sampled_cell == c)) {
                 cid = c;
-                break;
+                if (distance < 0) break;
+                closest = distance;
             }
         }
         if (cid < 0) {
-            ro.in_envelope = false;
-            return ro;
-        }
-        ro.in_envelope = true;
-
-        const Cell cur = cells_[static_cast<size_t>(cid)];
-        const double hx = hx_tbl_[cur.lx];
-        const double hy = hx_tbl_[cur.ly];
-        const double ht = is_disk_ ? 0.0 : ht_tbl_[cur.lt];
-
-        if (!col_touched_[static_cast<size_t>(cur.col)]) {
-            ro.clean_col = true;
-            ro.verdict = PairVerdict::Disjoint;
-            ro.accepted = true;
-            place_particle(adapter_.make_placed(px, py, pt));
-            return ro;
-        }
-
-        const int level = static_cast<int>(cur.lx) + static_cast<int>(cur.ly) + static_cast<int>(cur.lt);
-        const int rel_level = level - lt0_;
-        const double c_guard = center_guard(level);
-        const double d_safe = cell_delta_safe(cur.lx, cur.ly, cur.lt, c_guard);
-        const int cur_n_placed = static_cast<int>(placed_.size());
-
-        if (cur.checked_pid < cur_n_placed && adapter_.can_kill_level(hx, hy, ht, d_safe)) {
-            const int gcell = grid_.cell_index(cur.xc, cur.yc);
-            if (grid_.cell_max_pid(gcell) >= cur.checked_pid) {
-                double c_t, s_t;
-                cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-                if (is_cell_killed_direct(cur, gcell, c_t, s_t, hx, hy, ht, d_safe, c_guard, cur.checked_pid)) {
-                    remove_cell(cid);
-                    ++lazy_cell_kills_;
-                    ro.killed_lazily = true;
-                    ro.verdict = PairVerdict::Overlap;
-                    return ro;
-                }
+            if (sampled_cell >= 0) {
+                ro.error = true;
+                ro.error_status = "replay_cell_mismatch";
             }
-            cells_[static_cast<size_t>(cid)].checked_pid = cur_n_placed;
-        }
-
-        adapter_.init_probe(px, py, pt, probe_scratch_);
-        int killer_pid = -1;
-        ro.verdict = evaluate_probe_direct(probe_scratch_, cur.hint_killer, killer_pid);
-        if (ro.verdict == PairVerdict::Undecided) {
-            ro.error = true;
             return ro;
         }
-        if (ro.verdict == PairVerdict::Disjoint) {
-            ro.accepted = true;
-            place_particle(adapter_.finalize_probe(probe_scratch_));
-            return ro;
-        }
-
-        // Exercise the exact same blocking/splitting/multi-owner/corner/local-prove path as solve().
-        ++point_rejects_;
-        auto& cell_ref = cells_[static_cast<size_t>(cid)];
-        const int prev_killer = cell_ref.hint_killer;
-        const bool two_owner_hit = (prev_killer >= 0 && killer_pid >= 0 && killer_pid != prev_killer);
-        if (killer_pid >= 0) cell_ref.hint_killer = killer_pid;
-        const uint8_t new_misses = std::min<uint8_t>(127, static_cast<uint8_t>(cell_ref.misses() + 1));
-        cell_ref.set_alive_and_misses(true, new_misses);
-
-        const bool can_kill = adapter_.can_kill_level(hx, hy, ht, d_safe);
-        if (two_owner_hit && can_kill && rel_level >= 2) {
-            double c_t, s_t;
-            cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-            if (adapter_.fast_two_owner_covers(
-                    grid_, placed_[static_cast<size_t>(prev_killer)], placed_[static_cast<size_t>(killer_pid)],
-                    cur.xc, cur.yc, cur.tc, c_t, s_t, hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                remove_cell(cid);
-                ++multi_owner_kills_;
-                return ro;
-            }
-        }
-        const int thresh = can_kill ? split_misses_fine_ : 1;
-        if (static_cast<int>(new_misses) >= thresh) {
-            const double search_r = 2.0 * r_max_ + hxy_tbl_[cur.lx][cur.ly] + 1e-4;
-            grid_.gather_neighbors(placed_, cur.xc, cur.yc, search_r, nbs_scratch_);
-            if (can_kill && (rel_level >= 4 || two_owner_hit)) {
-                double c_t, s_t;
-                cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-                if (adapter_.corner_owner_covers(
-                        grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc, c_t, s_t,
-                        hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                    remove_cell(cid);
-                    ++corner_cell_kills_;
-                    return ro;
-                }
-                if (adapter_.multi_owner_covers(
-                        grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc, c_t, s_t,
-                        hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                    remove_cell(cid);
-                    ++multi_owner_kills_;
-                    return ro;
-                }
-                if (rel_level >= 10) {
-                    int budget = 15;
-                    if (local_prove_box(
-                            cur.xc, cur.yc, cur.tc, hx, hy, ht, c_guard, nbs_scratch_, budget, 0, 6)) {
-                        remove_cell(cid);
-                        ++local_prove_kills_;
-                        return ro;
-                    }
-                }
-            }
-            std::string split_err;
-            (void)split_cell(cid, nbs_scratch_, killer_pid, split_err);
-        }
-        return ro;
+        return process_cell(cid, true, [&](const auto&, double, double, double) {
+            return Pose3{px, py, pt};
+        });
     }
 
     bool trigger_stage2_seed() { return seed_stage2_envelope_after_prefill(); }
@@ -373,11 +288,13 @@ public:
     uint64_t multi_owner_kills_count() const noexcept { return multi_owner_kills_; }
     uint64_t local_prove_kills_count() const noexcept { return local_prove_kills_; }
 
-    StepOutcome sample_next_step(bool track_clock, bool commit_particle, StepClockAccum* carry_clk = nullptr) {
+    template<class Observe = std::nullptr_t>
+    StepOutcome sample_next_step(bool track_clock, bool commit_particle,
+                                 StepClockAccum* carry_clk = nullptr, Observe observe = nullptr) {
         StepOutcome out;
         if (!fallback_reason_.empty()) {
             out.error = true;
-            out.error_status = "fallback_" + fallback_reason_;
+            out.error_status = initial_failure_status();
             out.detail_reason = fallback_reason_;
             return out;
         }
@@ -405,177 +322,36 @@ public:
                 return out;
             }
 
-            const Cell cur = cells_[static_cast<size_t>(cid)];
-            const double hx = hx_tbl_[cur.lx];
-            const double hy = hx_tbl_[cur.ly];
-            const double ht = is_disk_ ? 0.0 : ht_tbl_[cur.lt];
-
-            // Fast clean-cell path: NO placed particle within 2*r_max of this root column => 0 checks.
-            if (!col_touched_[static_cast<size_t>(cur.col)]) {
-                const double px = wrap_periodic(cur.xc + (2.0 * rng_.uniform01() - 1.0) * hx, L_);
-                const double py = wrap_periodic(cur.yc + (2.0 * rng_.uniform01() - 1.0) * hy, L_);
-                const double pt = is_disk_
-                    ? (rng_.uniform01() * theta_per_)
-                    : wrap_periodic(cur.tc + (2.0 * rng_.uniform01() - 1.0) * ht, theta_per_);
-                ++clean_accepts_;
-                if (commit_particle) place_particle(adapter_.make_placed(px, py, pt));
-                out.accepted = true;
-                out.x = px;
-                out.y = py;
-                out.theta = pt;
-                finish_accept_clock(out, clk, track_clock);
-                return out;
-            }
-
-            const int level = static_cast<int>(cur.lx) + static_cast<int>(cur.ly) + static_cast<int>(cur.lt);
-            const int rel_level = level - lt0_;
-            const double c_guard = center_guard(level);
-            const double d_safe = cell_delta_safe(cur.lx, cur.ly, cur.lt, c_guard);
-            const int cur_n_placed = static_cast<int>(placed_.size());
-
-            // 1. O(1) freshness-gated lazy conservative cell elimination
-            if (cur.checked_pid < cur_n_placed && adapter_.can_kill_level(hx, hy, ht, d_safe)) {
-                const int gcell = grid_.cell_index(cur.xc, cur.yc);
-                if (grid_.cell_max_pid(gcell) >= cur.checked_pid) {
-                    double c_t, s_t;
-                    cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-                    if (is_cell_killed_direct(cur, gcell, c_t, s_t, hx, hy, ht, d_safe, c_guard, cur.checked_pid)) {
-                        remove_cell(cid);
-                        ++lazy_cell_kills_;
-                        continue;
-                    }
-                }
-                cells_[static_cast<size_t>(cid)].checked_pid = cur_n_placed;
-            }
-
-            // 2. Exact continuous point test streaming directly over Sterbenz NeighborGrid
-            const double px = wrap_periodic(cur.xc + (2.0 * rng_.uniform01() - 1.0) * hx, L_);
-            const double py = wrap_periodic(cur.yc + (2.0 * rng_.uniform01() - 1.0) * hy, L_);
-            const double pt = is_disk_
-                ? (rng_.uniform01() * theta_per_)
-                : wrap_periodic(cur.tc + (2.0 * rng_.uniform01() - 1.0) * ht, theta_per_);
-
-            adapter_.init_probe(px, py, pt, probe_scratch_);
-            int killer_pid = -1;
-            const PairVerdict v = evaluate_probe_direct(probe_scratch_, cur.hint_killer, killer_pid);
-
-            if (v == PairVerdict::Undecided) {
+            const auto ro = process_cell(cid, commit_particle, [&](const auto& cell, double hx, double hy, double ht) {
+                const double x = wrap_periodic(cell.xc + (2.0 * rng_.uniform01() - 1.0) * hx, L_);
+                const double y = wrap_periodic(cell.yc + (2.0 * rng_.uniform01() - 1.0) * hy, L_);
+                const double t = is_disk_ ? rng_.uniform01() * theta_per_
+                    : wrap_periodic(cell.tc + (2.0 * rng_.uniform01() - 1.0) * ht, theta_per_);
+                return Pose3{x, y, t};
+            });
+            if constexpr (!std::is_same_v<Observe, std::nullptr_t>) observe(ro);
+            if (ro.error) {
                 out.error = true;
-                out.error_status = "undecided_geometry";
-                out.detail_reason = "undecided_pair_collision";
+                out.error_status = ro.error_status;
+                out.detail_reason = ro.detail_reason;
                 return out;
             }
-            if (v == PairVerdict::Disjoint) {
-                ++dirty_accepts_;
-                if (commit_particle) place_particle(adapter_.finalize_probe(probe_scratch_));
-                out.accepted = true;
-                out.x = px;
-                out.y = py;
-                out.theta = pt;
-                finish_accept_clock(out, clk, track_clock);
-                return out;
-            }
-
-            // 3. Blocked proposal in envelope (already counted in clk!)
-            ++point_rejects_;
-            auto& cell_ref = cells_[static_cast<size_t>(cid)];
-            const int prev_killer = cell_ref.hint_killer;
-            const bool two_owner_hit = (prev_killer >= 0 && killer_pid >= 0 && killer_pid != prev_killer);
-            if (killer_pid >= 0) cell_ref.hint_killer = killer_pid;
-            const uint8_t new_misses = std::min<uint8_t>(127, static_cast<uint8_t>(cell_ref.misses() + 1));
-            cell_ref.set_alive_and_misses(true, new_misses);
-
-            const bool can_kill = adapter_.can_kill_level(hx, hy, ht, d_safe);
-            const int thresh = can_kill ? split_misses_fine_ : 1;
-
-            // Fast O(1) 2-owner pair escape test when two distinct blockers hit this cell.
-            if (two_owner_hit && can_kill && rel_level >= 6) {
-                double c_t, s_t;
-                cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-                if (adapter_.fast_two_owner_covers(
-                        grid_, placed_[static_cast<size_t>(prev_killer)], placed_[static_cast<size_t>(killer_pid)],
-                        cur.xc, cur.yc, cur.tc, c_t, s_t, hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                    remove_cell(cid);
-                    ++multi_owner_kills_;
-                    continue;
-                }
-            }
-
-            if (static_cast<int>(new_misses) >= thresh) {
-                const double search_r = 2.0 * r_max_ + hxy_tbl_[cur.lx][cur.ly] + 1e-4;
-                grid_.gather_neighbors(placed_, cur.xc, cur.yc, search_r, nbs_scratch_);
-
-                // 3a. Heavy multi-owner & 4-corner cover ONLY when genuinely congested or deep.
-                const uint32_t clive = col_live_[static_cast<size_t>(cur.col)];
-                const uint32_t congest_th = std::max<uint32_t>(48u, 2u * (1u << lt0_));
-                const bool want_strong_cover = can_kill && (
-                    clive >= congest_th ||
-                    rel_level >= 22 ||
-                    (two_owner_hit && (clive >= congest_th / 2u || rel_level >= 16))
-                );
-                if (want_strong_cover) {
-                    double c_t, s_t;
-                    cell_trig(cur.lt, cur.t_idx, cur.tc, c_t, s_t);
-                    if (adapter_.corner_owner_covers(
-                            grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc, c_t, s_t,
-                            hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                        remove_cell(cid);
-                        ++corner_cell_kills_;
-                        continue;
-                    }
-                    if (adapter_.multi_owner_covers(
-                            grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc, c_t, s_t,
-                            hx, hy, ht, c_guard, cur.lt, cur.t_idx)) {
-                        remove_cell(cid);
-                        ++multi_owner_kills_;
-                        continue;
-                    }
-                    if (rel_level >= 28 || clive >= congest_th * 2u) {
-                        int budget = 15;
-                        if (local_prove_box(
-                                cur.xc, cur.yc, cur.tc, hx, hy, ht, c_guard, nbs_scratch_, budget, 0, 6)) {
-                            remove_cell(cid);
-                            ++local_prove_kills_;
-                            continue;
-                        }
-                    }
-                }
-
-                // 3b. Bounded-memory global dead-cell pruning backstop before memory grows large
-                if (live_cells_ >= prune_trigger_) {
-                    prune_dead_cells();
-                    if (!cells_[static_cast<size_t>(cid)].alive()) continue;
-                    grid_.gather_neighbors(placed_, cur.xc, cur.yc, search_r, nbs_scratch_);
-                }
-
-                // 3c. Lazy 1-axis greedy binary split (2 children, exact power-of-2 bucket)
-                std::string split_err;
-                if (!split_cell(cid, nbs_scratch_, killer_pid, split_err)) {
-                    // Last-resort intensive local proof on this cell before declaring incomplete.
-                    int budget = 63;
-                    if (local_prove_box(
-                            cur.xc, cur.yc, cur.tc, hx, hy, ht, c_guard, nbs_scratch_, budget, 0, 12)) {
-                        remove_cell(cid);
-                        ++local_prove_kills_;
-                        continue;
-                    }
-                    // Try one full prune pass if cap was hit
-                    if (split_err == "max_active_cells") {
-                        prune_dead_cells();
-                        if (!cells_[static_cast<size_t>(cid)].alive()) continue;
-                        grid_.gather_neighbors(placed_, cur.xc, cur.yc, search_r, nbs_scratch_);
-                        if (split_cell(cid, nbs_scratch_, killer_pid, split_err)) continue;
-                    }
-                    out.error = true;
-                    out.error_status = "envelope_incomplete";
-                    out.detail_reason = split_err;
-                    return out;
-                }
-            }
+            if (!ro.accepted) continue;
+            out.accepted = true;
+            out.x = ro.pose.x;
+            out.y = ro.pose.y;
+            out.theta = ro.pose.theta;
+            finish_accept_clock(out, clk, track_clock);
+            return out;
         }
     }
 
     SolverResult solve(const SolverConfig& cfg) {
+        return solve_observed(cfg, nullptr);
+    }
+
+    template<class Observe>
+    SolverResult solve_observed(const SolverConfig& cfg, Observe observe) {
         auto t0 = std::chrono::steady_clock::now();
         init(cfg);
         auto t_init_end = std::chrono::steady_clock::now();
@@ -589,8 +365,7 @@ public:
         res.init_wall_s = std::chrono::duration<double>(t_init_end - t0).count();
 
         if (!fallback_reason_.empty()) {
-            res.endpoint_status = fallback_reason_ == "max_active_cells" ?
-                "envelope_incomplete" : "fallback_" + fallback_reason_;
+            res.endpoint_status = initial_failure_status();
             res.remaining_live_cells = live_cells_;
             // These runs stop before the first particle is accepted.
             res.overlap_pairs = 0;
@@ -603,8 +378,9 @@ public:
         std::vector<double> miles = cfg.tau_milestones;
         std::sort(miles.begin(), miles.end());
         size_t next_mile = 0;
+        const bool track_clock = cfg.track_clock || cfg.dump_events || !miles.empty();
 
-        if (cfg.dump_events && cfg.track_clock) {
+        if (cfg.dump_events) {
             res.events.reserve(static_cast<size_t>(0.65 * area_box_) + 64);
         }
 
@@ -616,7 +392,7 @@ public:
         std::string status = "exact_envelope_saturated";
 
         auto record_clock_accept = [&](const StepOutcome& step) {
-            if (!cfg.track_clock) return;
+            if (!track_clock) return;
             const long double next_tau_ld = cur_tau_ld + step.delta_tau_ld;
             const int prev_n = static_cast<int>(placed_.size()) - 1;
             while (next_mile < miles.size() && static_cast<long double>(miles[next_mile]) < next_tau_ld) {
@@ -651,13 +427,13 @@ public:
         // conservative initial 3D grid seeding. Carries trailing rejected count `carry_clk`
         // into the next phase so they contribute to the first waiting time.
         StepClockAccum carry_clk;
-        const double auto_tau = (max_active_ < 32768) ? 0.0 : adapter_.default_prefill_tau(L_);
+        const double auto_tau = (max_active_ < Policy::prefill_min_capacity) ? 0.0 : adapter_.default_prefill_tau(L_);
         const double pre_tau = (cfg.tau_prefill < 0.0) ? auto_tau : cfg.tau_prefill;
         if (!degenerate_empty_ && pre_tau > 0.0 && grid_.single_image()) {
             const uint64_t target_props = static_cast<uint64_t>(std::llround(pre_tau * area_box_));
             bool hit_undecided = false;
             for (uint64_t prop = 0; prop < target_props; ++prop) {
-                if (cfg.track_clock) {
+                if (track_clock) {
                     carry_clk.wait_ld += 1.0L;
                     if (!carry_clk.wait_u64_overflow) {
                         if (carry_clk.wait_u64 == std::numeric_limits<uint64_t>::max()) {
@@ -671,27 +447,22 @@ public:
                 const double px = rng_.uniform01() * L_;
                 const double py = rng_.uniform01() * L_;
                 const double pt = rng_.uniform01() * theta_per_;
-                adapter_.init_probe(px, py, pt, probe_scratch_);
-                int killer_pid = -1;
-                const PairVerdict v = evaluate_probe_direct(probe_scratch_, -1, killer_pid);
-                if (v == PairVerdict::Undecided) {
-                    status = "undecided_geometry";
+                const auto ro = prefill_proposal({px, py, pt});
+                if constexpr (!std::is_same_v<Observe, std::nullptr_t>) observe(ro);
+                if (ro.error) {
+                    status = ro.error_status;
                     res.needs_fallback = true;
-                    res.fallback_reason = "undecided_stage1_collision";
+                    res.fallback_reason = ro.detail_reason;
                     hit_undecided = true;
                     break;
                 }
-                if (v == PairVerdict::Disjoint) {
-                    ++dirty_accepts_;
-                    place_particle_grid_only(adapter_.finalize_probe(probe_scratch_));
+                if (ro.accepted) {
                     StepOutcome st;
                     st.accepted = true;
                     st.x = px; st.y = py; st.theta = pt;
-                    finish_accept_clock(st, carry_clk, cfg.track_clock);
+                    finish_accept_clock(st, carry_clk, track_clock);
                     record_clock_accept(st);
                     carry_clk.reset();
-                } else {
-                    ++point_rejects_;
                 }
             }
             if (!hit_undecided) {
@@ -704,7 +475,7 @@ public:
         }
 
         while (status == "exact_envelope_saturated") {
-            StepOutcome step = sample_next_step(cfg.track_clock, true, &carry_clk);
+            StepOutcome step = sample_next_step(track_clock, true, &carry_clk, observe);
             carry_clk.reset();
             if (step.error) {
                 status = step.error_status;
@@ -716,14 +487,6 @@ public:
                 break;
             }
             record_clock_accept(step);
-        }
-
-        if (cfg.track_clock && status == "exact_envelope_saturated") {
-            const double fin_cov = static_cast<double>(placed_.size()) / area_box_;
-            while (next_mile < miles.size()) {
-                res.tau_curve.push_back({miles[next_mile], fin_cov});
-                ++next_mile;
-            }
         }
 
         auto t_solve_end = std::chrono::steady_clock::now();
@@ -744,6 +507,14 @@ public:
             }
         }
         auto t_aud_end = std::chrono::steady_clock::now();
+
+        if (track_clock && status == "exact_envelope_saturated") {
+            const double fin_cov = static_cast<double>(placed_.size()) / area_box_;
+            while (next_mile < miles.size()) {
+                res.tau_curve.push_back({miles[next_mile], fin_cov});
+                ++next_mile;
+            }
+        }
 
         res.endpoint_status = status;
         res.final_accepted = static_cast<int>(placed_.size());
@@ -797,14 +568,188 @@ private:
         uint8_t lx = 0;
         uint8_t ly = 0;
         uint8_t lt = 0;
-        uint8_t flags = 0; // bit 7 = alive, bits 0..6 = misses
+        uint16_t flags = 0; // bit 8 = alive, bits 0..7 = misses (up to 255)
 
-        inline bool alive() const noexcept { return (flags & 0x80u) != 0; }
-        inline uint8_t misses() const noexcept { return static_cast<uint8_t>(flags & 0x7Fu); }
+        inline bool alive() const noexcept { return (flags & 0x100u) != 0; }
+        inline uint8_t misses() const noexcept { return static_cast<uint8_t>(flags & 0xFFu); }
         inline void set_alive_and_misses(bool al, uint8_t m) noexcept {
-            flags = static_cast<uint8_t>((al ? 0x80u : 0x00u) | (m & 0x7Fu));
+            flags = static_cast<uint16_t>((al ? 0x100u : 0u) | m);
         }
     };
+
+    std::string initial_failure_status() const {
+        return fallback_reason_ == "max_active_cells" ? "envelope_incomplete" : "fallback_" + fallback_reason_;
+    }
+
+    ReplayOutcome prefill_proposal(Pose3 pose) {
+        ReplayOutcome ro;
+        ro.pose = pose;
+        ro.in_envelope = true;
+        adapter_.init_probe(pose.x, pose.y, pose.theta, probe_scratch_);
+        int killer = -1;
+        ro.verdict = evaluate_probe_direct(probe_scratch_, -1, killer);
+        if (ro.verdict == PairVerdict::Undecided) {
+            ro.error = true;
+            ro.error_status = "undecided_geometry";
+            ro.detail_reason = "undecided_stage1_collision";
+        } else if (ro.verdict == PairVerdict::Disjoint) {
+            ++dirty_accepts_;
+            place_particle_grid_only(adapter_.finalize_probe(probe_scratch_));
+            ro.accepted = true;
+        } else {
+            ++point_rejects_;
+        }
+        return ro;
+    }
+
+    bool prove_cell(const Cell& c, double hx, double hy, double ht, double guard,
+                    Policy::Proof budget) const {
+        return local_prove_box(c.xc, c.yc, c.tc, hx, hy, ht, guard, nbs_scratch_,
+                               budget.nodes, 0, budget.depth);
+    }
+
+    // The source supplies coordinates only if a point test or a clean
+    // acceptance needs them. Lazy deletion must not advance the pose RNG.
+    template<class Source>
+    ReplayOutcome process_cell(int cid, bool commit, Source source) {
+        ReplayOutcome ro;
+        ro.in_envelope = true;
+        ro.cell_id = cid;
+        const Cell cur = cells_[static_cast<size_t>(cid)];
+        const double hx = hx_tbl_[cur.lx], hy = hx_tbl_[cur.ly];
+        const double ht = is_disk_ ? 0.0 : ht_tbl_[cur.lt];
+        if (!col_touched_[static_cast<size_t>(cur.col)]) {
+            ro.pose = source(cur, hx, hy, ht);
+            ++clean_accepts_;
+            if (commit) place_particle(adapter_.make_placed(ro.pose.x, ro.pose.y, ro.pose.theta));
+            ro.clean_col = ro.accepted = true;
+            ro.verdict = PairVerdict::Disjoint;
+            return ro;
+        }
+
+        const int level = cur.lx + cur.ly + cur.lt;
+        const double guard = center_guard(level);
+        const double safe = cell_delta_safe(cur.lx, cur.ly, cur.lt, guard);
+        const int placed = static_cast<int>(placed_.size());
+        if (cur.checked_pid < placed && adapter_.can_kill_level(hx, hy, ht, safe)) {
+            ro.checks |= Lazy;
+            const int gcell = grid_.cell_index(cur.xc, cur.yc);
+            if (grid_.cell_max_pid(gcell) >= cur.checked_pid) {
+                double ct, st;
+                cell_trig(cur.lt, cur.t_idx, cur.tc, ct, st);
+                if (is_cell_killed_direct(cur, gcell, ct, st, hx, hy, ht, safe, guard, cur.checked_pid)) {
+                    remove_cell(cid);
+                    ++lazy_cell_kills_;
+                    ro.killed_lazily = true;
+                    ro.pose = {cur.xc, cur.yc, cur.tc};
+                    return ro;
+                }
+            }
+            cells_[static_cast<size_t>(cid)].checked_pid = placed;
+        }
+
+        ro.pose = source(cur, hx, hy, ht);
+        adapter_.init_probe(ro.pose.x, ro.pose.y, ro.pose.theta, probe_scratch_);
+        int killer = -1;
+        ro.verdict = evaluate_probe_direct(probe_scratch_, cur.hint_killer, killer);
+        if (ro.verdict == PairVerdict::Undecided) {
+            ro.error = true;
+            ro.error_status = "undecided_geometry";
+            ro.detail_reason = "undecided_pair_collision";
+        } else if (ro.verdict == PairVerdict::Disjoint) {
+            ++dirty_accepts_;
+            if (commit) place_particle(adapter_.finalize_probe(probe_scratch_));
+            ro.accepted = true;
+        } else {
+            reject_in_cell(cid, cur, killer, level - lt0_, hx, hy, ht, safe, guard, ro);
+        }
+        return ro;
+    }
+
+    void reject_in_cell(int cid, const Cell& cur, int killer, int depth, double hx, double hy,
+                        double ht, double safe, double guard, ReplayOutcome& ro) {
+        ++point_rejects_;
+        const int prev = cur.hint_killer;
+        const bool two = prev >= 0 && killer >= 0 && killer != prev;
+        auto& cell = cells_[static_cast<size_t>(cid)];
+        if (killer >= 0) cell.hint_killer = killer;
+        const int misses = std::min(Policy::max_misses, cur.misses() + 1);
+        cell.set_alive_and_misses(true, static_cast<uint8_t>(misses));
+        const bool can_kill = adapter_.can_kill_level(hx, hy, ht, safe);
+
+        if (two && can_kill && depth >= Policy::pair_depth) {
+            ro.checks |= Pair;
+            double ct, st;
+            cell_trig(cur.lt, cur.t_idx, cur.tc, ct, st);
+            if (adapter_.fast_two_owner_covers(grid_, placed_[prev], placed_[killer],
+                    cur.xc, cur.yc, cur.tc, ct, st, hx, hy, ht, guard, cur.lt, cur.t_idx)) {
+                remove_cell(cid);
+                ++multi_owner_kills_;
+                return;
+            }
+        }
+        if (misses < (can_kill ? split_misses_fine_ : Policy::coarse_misses)) return;
+
+        const double search_r = 2.0 * r_max_ + hxy_tbl_[cur.lx][cur.ly] + 1e-4;
+        auto gather = [&] { grid_.gather_neighbors(placed_, cur.xc, cur.yc, search_r, nbs_scratch_); };
+        gather();
+        const auto live = col_live_[static_cast<size_t>(cur.col)];
+        const auto crowded = Policy::congestion(Policy::crowded, lt0_);
+        if (can_kill && (live >= crowded || depth >= Policy::cover_depth ||
+                         (two && (live >= crowded / 2 || depth >= Policy::two_hit_depth)))) {
+            ro.checks |= Strong;
+            double ct, st;
+            cell_trig(cur.lt, cur.t_idx, cur.tc, ct, st);
+            if (adapter_.corner_owner_covers(grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc,
+                    ct, st, hx, hy, ht, guard, cur.lt, cur.t_idx)) {
+                remove_cell(cid);
+                ++corner_cell_kills_;
+                return;
+            }
+            if (adapter_.multi_owner_covers(grid_, placed_, nbs_scratch_, cur.xc, cur.yc, cur.tc,
+                    ct, st, hx, hy, ht, guard, cur.lt, cur.t_idx)) {
+                remove_cell(cid);
+                ++multi_owner_kills_;
+                return;
+            }
+            if (depth >= Policy::proof_depth || live >= 2u * crowded) {
+                ro.checks |= Local;
+                if (prove_cell(cur, hx, hy, ht, guard, Policy::on_reject)) {
+                    remove_cell(cid);
+                    ++local_prove_kills_;
+                    return;
+                }
+            }
+        }
+
+        // A sweep also uses the neighbor scratch space. Rebuild it before
+        // retrying a split, and never split a cell removed by that sweep.
+        auto sweep = [&] {
+            ro.checks |= Sweep;
+            prune_dead_cells();
+            if (!cells_[static_cast<size_t>(cid)].alive()) return false;
+            gather();
+            return true;
+        };
+        if (live_cells_ >= prune_trigger_ && !sweep()) return;
+        ro.checks |= Split;
+        std::string reason;
+        if (split_cell(cid, nbs_scratch_, killer, reason)) return;
+        ro.checks |= Rescue;
+        if (prove_cell(cur, hx, hy, ht, guard, Policy::on_limit)) {
+            remove_cell(cid);
+            ++local_prove_kills_;
+            return;
+        }
+        if (reason == "max_active_cells") {
+            if (!sweep()) return;
+            ro.checks |= Retry;
+            if (split_cell(cid, nbs_scratch_, killer, reason)) return;
+        }
+        ro.error = true;
+        ro.error_status = "envelope_incomplete";
+        ro.detail_reason = std::move(reason);
+    }
 
     inline double center_guard(int level) const noexcept {
         return (4.0 + static_cast<double>(level)) * std::numeric_limits<double>::epsilon() *
@@ -976,6 +921,7 @@ private:
 
         const size_t n_surv = survivors.size();
         if (n_surv > max_active_) {
+            fallback_reason_ = "max_active_cells";
             live_cells_ = static_cast<uint64_t>(n_surv);
             peak_live_cells_ = std::max(peak_live_cells_, live_cells_);
             return false;
@@ -1409,8 +1355,8 @@ private:
         for (int col = 0; col < n_cols; ++col) {
             const uint32_t clive = col_live_[static_cast<size_t>(col)];
             if (clive == 0 || !col_touched_[static_cast<size_t>(col)]) continue;
-            // Prioritize congested columns first, plus any column with stale cells
-            const bool congested = (clive >= 8);
+            // Recheck stale cells in every touched column. Reserve joint tests for crowded columns.
+            const bool congested = (clive >= Policy::sweep_crowded);
             int cid = col_head_[static_cast<size_t>(col)];
             while (cid != -1) {
                 const Cell c = cells_[static_cast<size_t>(cid)];
@@ -1436,7 +1382,7 @@ private:
                     }
                     if (!killed) cells_[static_cast<size_t>(cid)].checked_pid = cur_n_placed;
                 }
-                if (!killed && congested && level >= 6) {
+                if (!killed && congested && level >= Policy::sweep_absolute_depth) {
                     const double search_r = 2.0 * r_max_ + hxy_tbl_[c.lx][c.ly] + 1e-4;
                     grid_.gather_neighbors(placed_, c.xc, c.yc, search_r, nbs_scratch_);
                     double c_t, s_t;
@@ -1453,9 +1399,8 @@ private:
                         remove_cell(cid);
                         ++multi_owner_kills_;
                         killed = true;
-                    } else if (clive >= 24) {
-                        int budget = 31;
-                        if (local_prove_box(c.xc, c.yc, c.tc, hx, hy, ht, c_guard, nbs_scratch_, budget, 0, 10)) {
+                    } else if (clive >= Policy::sweep_proof) {
+                        if (prove_cell(c, hx, hy, ht, c_guard, Policy::on_sweep)) {
                             remove_cell(cid);
                             ++local_prove_kills_;
                             killed = true;
@@ -1465,9 +1410,9 @@ private:
                 cid = nxt;
             }
         }
-        // Adapt next prune trigger: if >25% was pruned, keep trigger tight; else raise by 1.5x (up to max_active_)
+        // Raise the next trigger only if the sweep removed less than a quarter of the cells.
         if (live_cells_ * 4 > before * 3) {
-            prune_trigger_ = std::min(max_active_, std::max<size_t>(prune_trigger_ + 16384, (live_cells_ * 3) / 2));
+            prune_trigger_ = std::min(max_active_, std::max<size_t>(prune_trigger_ + Policy::sweep_growth, (live_cells_ * 3) / 2));
         }
     }
 
@@ -1520,9 +1465,9 @@ private:
         const double nd_safe = cell_delta_safe(nlx, nly, nlt, c_guard);
         const bool can_kill = adapter_.can_kill_level(nhx, nhy, nht, nd_safe);
         const int cur_n = static_cast<int>(placed_.size());
-        const uint32_t child_congest_th = std::max<uint32_t>(64u, 2u * (1u << lt0_));
+        const uint32_t child_congest_th = Policy::congestion(Policy::crowded_child, lt0_);
         const bool try_strong_on_child =
-            (child_bucket >= 24) || (col_live_[static_cast<size_t>(par.col)] >= child_congest_th);
+            (child_bucket >= Policy::child_depth) || (col_live_[static_cast<size_t>(par.col)] >= child_congest_th);
 
         remove_cell(cid);
         ++cell_splits_;
@@ -1587,10 +1532,10 @@ private:
     bool degenerate_empty_ = false;
     std::string fallback_reason_;
 
-    int max_levels_ = 120;
-    size_t max_active_ = 2000000;
-    int split_misses_fine_ = 2;
-    size_t prune_trigger_ = 32768;
+    int max_levels_ = Policy::default_depth;
+    size_t max_active_ = Policy::default_active;
+    int split_misses_fine_ = Policy::fine_misses;
+    size_t prune_trigger_ = Policy::initial_sweep;
 
     int nx_ = 0, ny_ = 0, lt0_ = 0;
     double h0_ = 0.0, inv_h0_ = 0.0, hx0_ = 0.0, ht0_ = 0.0, mu0_ = 0.0;

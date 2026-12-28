@@ -451,12 +451,6 @@ inline SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
         res.tau_99 = qtau(0.99);
         res.tau_995 = qtau(0.995);
         res.tau_last = insert_taus.back();
-        for (double tm : miles) {
-            if (res.endpoint_status == "unresolved_event_time" && tm > insert_taus.back()) continue;
-            auto it = std::upper_bound(insert_taus.begin(), insert_taus.end(), tm);
-            size_t cnt = static_cast<size_t>(it - insert_taus.begin());
-            res.tau_curve.push_back({tm, (static_cast<double>(cnt) * sh.area) / area_box});
-        }
     }
 
     // ------------------------------------------------------------------------
@@ -499,6 +493,15 @@ inline SimResult run_single_task(const UnionShape& sh, const SimTask& task) {
         }
         res.overlap_pairs = ov;
         res.max_pair_pd = (max_pd < -1e8) ? 0.0 : max_pd;
+    }
+
+    // Only a saturated box supports extending the curve indefinitely.
+    const bool saturated = res.endpoint_status == "voxel_eliminated_fp64" && res.overlap_pairs <= 0;
+    const double last_known = insert_taus.empty() ? 0.0 : insert_taus.back();
+    for (double tm : miles) {
+        if (!saturated && tm > last_known) break;
+        const auto cnt = std::upper_bound(insert_taus.begin(), insert_taus.end(), tm) - insert_taus.begin();
+        res.tau_curve.emplace_back(tm, (static_cast<double>(cnt) * sh.area) / area_box);
     }
 
     if (task.dump_poses) {

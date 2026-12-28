@@ -995,7 +995,7 @@ void test_full_lifecycle_independent_audit() {
         task.L = sp.L;
         task.seed = sp.seed;
         task.tau_prefill = sp.tau_prefill;
-        task.tau_milestones = {1.0, 4.0, 8.0, 16.0};
+        task.tau_milestones = {0.001, 0.002, 1.0, 4.0, 8.0, 16.0, 20.0, 32.0, 100.0, 1000.0, 1e6};
         task.voxel_finish = true;
         task.verify_overlap = true;
         task.dump_poses = true;
@@ -1032,12 +1032,15 @@ void test_full_lifecycle_independent_audit() {
         int64_t first_div_idx = -1;
         double tau_eff = sp.tau_prefill;
         std::vector<std::pair<double, double>> indep_tau_curve;
-        size_t next_mile = 0;
+        sphero_rsa::Rng64 gap_rng(task.seed ^ 0x5A5A5A5AA5A5A5A5ULL);
+        long double rank = 0;
+        std::vector<long double> accepted_ranks;
 
         for (size_t k = 0; k < rec.trials.size(); ++k) {
             const auto& tr = rec.trials[k];
             if (!tr.is_stage2) {
                 ++s1_trials;
+                ++rank;
             } else {
                 ++s2_trials;
                 // Verify active-voxel containment of the generated pose (x, y, th)
@@ -1049,11 +1052,18 @@ void test_full_lifecycle_independent_audit() {
                 const double fp_tol = 64.0 * std::numeric_limits<double>::epsilon() * (L + theta_per + 1.0);
                 check(dx_v <= tr.hx + fp_tol && dy_v <= tr.hy + fp_tol && dt_v <= tr.ht + fp_tol,
                       sp.name + " Stage 2 pose genuinely inside selected active voxel");
-                // Update active-volume-weighted physical RSA clock delta_tau = 1 / (L^2 * f_active)
+                // Reconstruct raw trial ranks from the recorded cell widths,
+                // independently of the production clock and split schedule.
                 const double f_act = static_cast<double>(tr.active_count) *
                                      ((2.0 * tr.hx) * (2.0 * tr.hy) * (2.0 * tr.ht)) / tot_vol;
                 check(f_act > 0.0 && f_act <= 1.0 + 1e-11, sp.name + " valid active volume fraction");
                 tau_eff += 1.0 / (area_box * f_act);
+                long double gap = 1;
+                if (f_act < 1) {
+                    const long double u = ((gap_rng.next_u64() >> 11) + 1) * 0x1p-53L;
+                    gap += std::floor(std::log(u) / std::log1p(-static_cast<long double>(f_act)));
+                }
+                rank += gap;
             }
 
             // Independent 256-bit MPFR collision re-judgment against independently maintained packing
@@ -1103,19 +1113,18 @@ void test_full_lifecycle_independent_audit() {
                 const int pid = static_cast<int>(indep_placed.size());
                 check(pid == tr.accepted_pid, sp.name + " acceptance order matches exactly");
                 indep_placed.push_back({tr.x, tr.y, tr.th, std::cos(tr.th), std::sin(tr.th)});
+                accepted_ranks.push_back(rank);
                 if (!tr.is_stage2) ++s1_acc;
                 else ++s2_acc;
             } else {
                 check(tr.accepted_pid == -1, sp.name + " rejected trial not accepted");
             }
 
-            if (!tr.is_stage2 && next_mile < task.tau_milestones.size()) {
-                const uint64_t m_props = static_cast<uint64_t>(std::llround(task.tau_milestones[next_mile] * area_box));
-                if (s1_trials >= m_props) {
-                    indep_tau_curve.push_back({task.tau_milestones[next_mile], static_cast<double>(indep_placed.size()) / area_box});
-                    ++next_mile;
-                }
-            }
+        }
+        for (double tm : task.tau_milestones) {
+            auto n = std::upper_bound(accepted_ranks.begin(), accepted_ranks.end(),
+                                      std::llround(tm * area_box)) - accepted_ranks.begin();
+            indep_tau_curve.emplace_back(tm, n / area_box);
         }
 
         // Verify protocol counts, acceptance order, bit-identical poses, and tau milestones!
