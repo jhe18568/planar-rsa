@@ -4,7 +4,7 @@ DEPFLAGS = -MMD -MP -MF $@.d -MT $@
 .DELETE_ON_ERROR:
 $(PROGRAMS): $(MAKEFILE_LIST)
 
-# Also handle binaries built before dependency tracking was enabled.
+# Rebuild a binary whenever its dependency file is missing.
 depfiles := $(addsuffix .d,$(PROGRAMS))
 untracked := $(filter-out $(patsubst %.d,%,$(wildcard $(depfiles))),$(PROGRAMS))
 ifneq ($(strip $(untracked)),)

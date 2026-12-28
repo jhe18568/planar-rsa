@@ -23,7 +23,7 @@ class Interface(unittest.TestCase):
         signature.bind("disk")
         for name, expected in defaults.items():
             self.assertEqual(signature.parameters[name].default, expected)
-        # Fixed finite boxes from the public planar-rsa tag.
+        # Expected counts for fixed seeds and box size.
         for shape, counts in [("disk", [78, 81]), ("vc8", [89, 87]),
                               (root / "geometry/arrow.json", [73, 76])]:
             with self.subTest(shape=shape):

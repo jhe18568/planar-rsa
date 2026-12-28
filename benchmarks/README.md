@@ -14,14 +14,14 @@ The CPU driver processes independent boxes concurrently. The disk and VC8 use `p
 
 | Particle | Box side | 1 worker (s) | 2 workers (s) | 4 workers (s) | Speedup, 1 to 4 | RSS (MiB) | Mean coverage ± SE |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Disk | 16 | 0.191 | 0.104 | 0.055 | 3.46× | 6.0 | 0.54660 ± 0.00098 |
-| Disk | 32 | 0.616 | 0.325 | 0.185 | 3.32× | 6.0 | 0.54718 ± 0.00050 |
-| Arrow | 16 | 4.614 | 2.921 | 1.508 | 3.06× | 8.8 | 0.51556 ± 0.00086 |
-| Arrow | 32 | 21.699 | 9.647 | 5.448 | 3.98× | 15.6 | 0.51480 ± 0.00045 |
-| VC8 | 16 | 4.279 | 2.094 | 1.181 | 3.62× | 6.5 | 0.60269 ± 0.00081 |
-| VC8 | 32 | 22.138 | 11.157 | 5.904 | 3.75× | 8.9 | 0.60174 ± 0.00047 |
+| Disk | 16 | 0.116 | 0.060 | 0.032 | 3.59× | 6.0 | 0.54660 ± 0.00098 |
+| Disk | 32 | 0.377 | 0.195 | 0.101 | 3.73× | 5.5 | 0.54718 ± 0.00050 |
+| Arrow | 16 | 3.714 | 1.892 | 1.210 | 3.07× | 9.0 | 0.51556 ± 0.00086 |
+| Arrow | 32 | 20.450 | 9.806 | 5.834 | 3.51× | 16.6 | 0.51480 ± 0.00045 |
+| VC8 | 16 | 4.012 | 1.998 | 1.090 | 3.68× | 6.2 | 0.60269 ± 0.00081 |
+| VC8 | 32 | 20.564 | 10.691 | 5.400 | 3.81× | 8.9 | 0.60174 ± 0.00047 |
 
-For comparison, [Zhang and Torquato, Table II](https://arxiv.org/pdf/1402.4883#page=13) report 0.5470735 ± 0.0000028 for disks after extrapolation to infinite system size. The estimates above refer to finite boxes. SE is the sample standard deviation of the box coverages divided by the square root of 128. Repeated timings use identical seeds and do not increase the sample size.
+Coverage is the fraction of a finite periodic box occupied by particles. The standard error (SE) is the sample standard deviation across 128 boxes divided by the square root of 128. Repeating a batch with the same seeds does not increase the sample size.
 
 [CPU measurements, compiler and counts by seed](results/ryzen-9950x.json)
 
@@ -51,8 +51,8 @@ The [serial implementation](../tests/reference/README.md) checks periodic images
 
 | Particle | Proposals | Accepted | Serial (ms) | Atlas eager (ms) | Atlas on demand (ms) |
 |---|---:|---:|---:|---:|---:|
-| Disk | 8192 | 130 | 599.085 | 0.327 | 0.120 |
-| Arrow | 512 | 75 | 5765.190 | 0.117 | 0.099 |
+| Disk | 8192 | 130 | 597.341 | 0.345 | 0.123 |
+| Arrow | 512 | 75 | 5889.770 | 0.078 | 0.065 |
 
 These are finite prefixes in boxes of side 16. The clock starts after creating the geometry and proposal sequence, with an empty box each time. Each short Atlas measurement averages 128 replays. The serial reference uses an exhaustive search for validation. Its timing does not estimate the speed of another optimized solver.
 

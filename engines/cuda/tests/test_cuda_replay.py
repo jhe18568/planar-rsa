@@ -12,8 +12,7 @@ from tempfile import TemporaryDirectory
 ENGINE = Path(__file__).resolve().parents[1]
 BIN = ENGINE / "bin"
 HEADER = struct.Struct("<8sIIIIdQIIQQQQQd")
-# MoatRng v3 (Philox-4x32-10, -ffp-contract=off / --fmad=false) 100k reference SHA-256.
-# Standard v2 (SplitMix64) SHA-256 was d2301a197f7e03bbdf17cb1e23aeacd743a76132937119e0f74cc7c4db0ed4bc.
+# Expected digest for 100,000 Philox-4x32-10 realizations, contraction disabled.
 MOAT_SHA = "8ad8fdc2378a74024c8f61181a3b8f1be956a5435532a93c30337185f221e9e4"
 
 
@@ -73,7 +72,7 @@ def voxel_run(root, shape, streams, reference=None):
         if streams == 4 or host:
             verify_cert_independent(cert, shape, 16, seed)
         # A valid Farkas witness can vary by an ULP across host/device pruning.
-        # Compare the serialized CertPose array independently across versions.
+        # Compare the serialized poses separately from the certificate witnesses.
         pose_start = HEADER.size + HEADER.unpack_from(raw)[4]
         pose_end = pose_start + 32 * result["final_accepted"]
         counters = tuple(result[key] for key in ("prefill_accepted", "final_accepted",
@@ -104,7 +103,7 @@ if __name__ == "__main__":
             compare_host(single, voxel_run(root, shape, "host"), shape)
             reference = os.environ.get("REFERENCE_VOXEL")
             if reference:
-                old = voxel_run(root, shape, 1, reference)
-                if any(old[seed][1] != single[seed][1] for seed in single):
-                    raise ValueError(f"Different old/new packing bytes for {shape}")
+                expected = voxel_run(root, shape, 1, reference)
+                if any(expected[seed][1] != single[seed][1] for seed in single):
+                    raise ValueError(f"Packing differs from the reference for {shape}")
     print("PASS CUDA moat 100k, disk and square one-/four-stream replay, host pose checks and FLINT certificates")

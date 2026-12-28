@@ -23,7 +23,7 @@ void periodic_candidates(const Particles& poses, double side, double cutoff2, Vi
         !std::isnormal(cutoff2) || cutoff2 <= 0)
         return full_scan();
 
-    // Cap the number of cells at n, including sparse, unfinished runs.
+    // Bound the index size by the number of accepted poses.
     // Make each cell strictly wider than the cutoff, leaving generous slack
     // for rounding at a bin edge. For >= 3 bins the wrapped neighbors differ.
     const int k = static_cast<int>(std::min(std::sqrt(double(n)),

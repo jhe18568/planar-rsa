@@ -136,9 +136,9 @@ To use a local FLINT installation, set `FLINT_PREFIX` to the directory containin
 
 ## Compatibility
 
-`python3 rsa.py --api-version` and `rsa.API_VERSION` report the interface level. Level 1 preserves the documented arguments and defaults of `solve`, the CLI options, supported shape formats, units, result fields and stopping conditions. Readers should allow additional fields. Breaking changes require a new level and migration instructions. The public C++ entry headers and examples are source interfaces. Recompile from a full checkout when switching revisions or toolchains. Headers under `detail/` are internal.
+Use the documented Python arguments, CLI options and public C++ headers. When reading JSON, look up fields by name and allow additional fields. Build C++ applications from a complete checkout together with the headers they use.
 
-For a reproducible run, save the full commit ID from `git rev-parse HEAD`, input, backend, seeds and compiler settings. A compatible interface can still produce different floating-point decisions across machines. Published tags stay fixed.
+For reproducible results, record the source commit (`git rev-parse HEAD`), input geometry, box size, seeds, backend and compiler settings. Floating-point decisions near contact can depend on the machine.
 
 ---
 
