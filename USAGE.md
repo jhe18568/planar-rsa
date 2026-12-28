@@ -111,20 +111,34 @@ After the initial uniform proposals, [Atlas](engines/atlas/atlas.hpp) samples th
 
 #### JSON export and cross-entry parity
 
-`rsa_input::to_shape_json(geom, target)` and `rsa_input::to_batch_json(geom, target, L, seeds, ...)` serialize the exact raw coordinates (`normalize = false`, `emit_verified_theta_period = false` by default) — and `"kind": "polar_fourier"` for continuous Fourier curves — so that direct core calls, C++ input adapters, CLI batch JSON runs, and `rsa.py` pass identical geometry into the same backend and yield identical trajectories for the same seed. Verified by:
+`rsa_input::to_shape_json(geom, target)` and `rsa_input::to_batch_json(geom, target, L, seeds, ...)` serialize the exact raw coordinates (`normalize = false`, `emit_verified_theta_period = false` by default) — and `"kind": "polar_fourier"` for continuous Fourier curves — so that direct core calls, C++ input adapters, CLI batch JSON runs, and `rsa.py` pass identical geometry into the same backend and yield identical trajectories for the same seed.
 
 ## Verification
 
-Run from the repository root. The clock, Fourier and voxel tests require GMP and MPFR development libraries.
+Run from the repository root. The default suite needs the CPU build dependencies, GMP and MPFR development headers. On Ubuntu 24.04 install `build-essential libboost-dev libgmp-dev libmpfr-dev python3`.
 
 ```sh
-make check               # C++ adapters, event times, certificate layout, Python interface
-make reference-check     # independent serial replay
-make global-clock-check  # fixed proposal streams and independent clock verification
-make continuous-check    # continuous Fourier runs and unresolved cases
-make fourier-check       # high-precision pair and cell tests
-make voxel-check         # geometric limits and strict saturation certificates
+make -j3 check
 ```
+
+The default suite includes `smoke`, `reference-check`, `global-clock-check`, `continuous-check`, `fourier-check` and `voxel-check`. It also checks that edits to internal headers invalidate the right executables. Run `make smoke` for the examples and public interfaces alone.
+
+| Additional checks | Requirements |
+|---|---|
+| `make check-backends` runs the aperture, chirality, barrier, polygon, host voxel and local-window solvers, including host emulation of CUDA paths | CMake, Boost.JSON, FLINT 3, NumPy, pytest, Shapely |
+| `make check-arb` independently checks the geometry fixtures and interval arithmetic | Python 3.10+, NumPy, python-flint 0.9.0 |
+| `make check-gpu GPUS=1` runs device tests, stream replay and independent certificate checks | NVIDIA hardware, CUDA with C++20 support, FLINT 3 |
+| `make benchmark` runs the [fixed-stream and complete-box comparisons](benchmarks/README.md) | Linux, GNU time |
+
+The device tests compare certificate bytes across one and four CUDA streams. In the separate CPU and GPU comparison the host uses upward rounding for interval proposals and the device uses nearest rounding. The fixed disk and square fixtures check the rounding bounds on each pose, matching counts and arrival times, and independent verification of both certificates.
+
+To use a local FLINT installation, set `FLINT_PREFIX` to the directory containing `include` and `lib`. For a device comparison, set `GPUS` to the number of available cards. GitHub Actions builds the CUDA binaries on pull requests. Running the device job requires a manual dispatch from main on a CUDA runner.
+
+## Compatibility
+
+`python3 rsa.py --api-version` and `rsa.API_VERSION` report the interface level. Level 1 preserves the documented arguments and defaults of `solve`, the CLI options, supported shape formats, units, result fields and stopping conditions. Readers should allow additional fields. Breaking changes require a new level and migration instructions. The public C++ entry headers and examples are source interfaces. Recompile from a full checkout when switching revisions or toolchains. Headers under `detail/` are internal.
+
+For a reproducible run, save the full commit ID from `git rev-parse HEAD`, input, backend, seeds and compiler settings. A compatible interface can still produce different floating-point decisions across machines. Published tags stay fixed.
 
 ---
 
