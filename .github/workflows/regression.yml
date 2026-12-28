@@ -69,7 +69,11 @@ jobs:
 
   cuda-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [voxel, general]
     container: nvidia/cuda:12.8.1-devel-ubuntu24.04
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -78,7 +82,13 @@ jobs:
       - run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libboost-dev libgmp-dev libmpfr-dev libflint-dev
-      - run: make -j2 cuda native ARCH=sm_86
+      # Isolate the two large device translation units on separate hosts.
+      - if: matrix.target == 'voxel'
+        run: make -C engines/cuda -j1 voxel-gpu ARCH=sm_86 PTXAS_PARALLEL=
+      - if: matrix.target == 'general'
+        run: |
+          make -C engines/cuda -j1 bin/preflight_cuda moat-gpu general-gpu ARCH=sm_86
+          make -j1 native ARCH=sm_86
 
   # No pull request code runs on a self-hosted machine.
   cuda-device:
