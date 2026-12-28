@@ -31,6 +31,7 @@ void require(bool cond, const std::string& msg) {
         std::cerr << "[FAIL] " << msg << "\n";
         std::exit(1);
     }
+    #pragma omp atomic update
     ++g_pass;
 }
 
@@ -482,40 +483,50 @@ void run_tests(bool quick) {
                          quick ? size_t{256} : size_t{1024}, quick ? uint64_t{1} : uint64_t{2}});
     }
 
-    uint64_t total_compared = 0, total_skipped = 0;
+    // Only independent tapes run concurrently. Each serial reference sees its
+    // whole tape in arrival order, shared by all strategies and cut times.
+    struct Replay { const Case& test; uint64_t seed; };
+    std::vector<Replay> replays;
     for (const auto& c : cases) {
-        for (uint64_t si = 0; si < c.n_seeds; ++si) {
-            const uint64_t seed = 24236000ULL + si;
-            auto tape = generate_uniform_tape(16.0, double(TWO_PI_LD), c.n_drops, seed, true);
-            auto ref = run_naive_serial_rsa(c.nsh, 16.0, tape, kGuardEps, true);
-            for (VoxelStrategy st : strats) {
-                for (double cut : {0.0, 2.0, 8.0, 24.0}) {
-                    Scene sc(c.ash, 16.0, cut);
-                    Output out(tape.size());
-                    const size_t before = run_prefix(sc, tape, out);
-                    ReplaySource reader(sc, tape, out);
-                    if (before < tape.size()) {
-                        run_global_clock_dispatch(st, c.ash, sc.task, sc.result, sc.first,
-                                                  sc.grid, sc.old, sc.times, reader);
-                    }
-                    std::sort(out.accepted.begin(), out.accepted.end());
-                    out.verify_against(c.nsh, tape, ref, 16.0);
-                    require(sc.old.size() == out.accepted.size(), "accepted table size");
-                    for (size_t i = 0; i < sc.old.size(); ++i) {
-                        const auto& p = tape.at(out.accepted[i]);
-                        require(bit_same(sc.old[i].x, p.x) && bit_same(sc.old[i].y, p.y) &&
-                                bit_same(sc.old[i].theta, p.theta) && bit_same(sc.times[i], p.timestamp),
-                                "chronological pose/time exact match");
-                    }
-                    require(before + reader.hits + reader.skipped == tape.size(), "label partition");
-                    total_compared += tape.size();
-                    total_skipped += reader.skipped;
+        for (uint64_t si = 0; si < c.n_seeds; ++si)
+            replays.push_back({c, 24236000ULL + si});
+    }
+
+    uint64_t total_compared = 0, total_skipped = 0;
+    #pragma omp parallel for schedule(dynamic, 1) reduction(+:total_compared,total_skipped)
+    for (size_t job = 0; job < replays.size(); ++job) {
+        const auto& [c, seed] = replays[job];
+        auto tape = generate_uniform_tape(16.0, double(TWO_PI_LD), c.n_drops, seed, true);
+        auto ref = run_naive_serial_rsa(c.nsh, 16.0, tape, kGuardEps, true);
+        for (VoxelStrategy st : strats) {
+            for (double cut : {0.0, 2.0, 8.0, 24.0}) {
+                Scene sc(c.ash, 16.0, cut);
+                Output out(tape.size());
+                const size_t before = run_prefix(sc, tape, out);
+                ReplaySource reader(sc, tape, out);
+                if (before < tape.size()) {
+                    run_global_clock_dispatch(st, c.ash, sc.task, sc.result, sc.first,
+                                              sc.grid, sc.old, sc.times, reader);
                 }
+                std::sort(out.accepted.begin(), out.accepted.end());
+                out.verify_against(c.nsh, tape, ref, 16.0);
+                require(sc.old.size() == out.accepted.size(), "accepted table size");
+                for (size_t i = 0; i < sc.old.size(); ++i) {
+                    const auto& p = tape.at(out.accepted[i]);
+                    require(bit_same(sc.old[i].x, p.x) && bit_same(sc.old[i].y, p.y) &&
+                            bit_same(sc.old[i].theta, p.theta) && bit_same(sc.times[i], p.timestamp),
+                            "chronological pose/time exact match");
+                }
+                require(before + reader.hits + reader.skipped == tape.size(), "label partition");
+                total_compared += tape.size();
+                total_skipped += reader.skipped;
             }
         }
+    }
+    for (const auto& c : cases) {
         std::cout << "  [PASS] Fixed raw rain (" << c.label << ", " << c.n_seeds
-                  << " seeds x " << c.n_drops << " drops x 3 strats x 4 cuts): 0 divergences\n"
-                  << std::flush;
+                  << (c.n_seeds == 1 ? " seed x " : " seeds x ") << c.n_drops
+                  << " drops x 3 strats x 4 cuts): 0 divergences\n" << std::flush;
     }
     std::cout << "  [INFO] Total fixed-rain proposals verified=" << total_compared
               << ", verified_skips=" << total_skipped << "\n";
@@ -532,10 +543,13 @@ void run_tests(bool quick) {
         auto ara = compile_shape_from_naive(ar);
         comp_cases.push_back({sync_naive_to_atlas(ar, ara), ara, 10.0, 8.0, 28.0});
     }
-    for (const auto& cc : comp_cases) {
-        for (VoxelStrategy st : strats) {
-            const uint64_t n_cseeds = quick ? 1 : 2;
+    const uint64_t n_cseeds = quick ? 1 : 2;
+    #pragma omp parallel for collapse(3) schedule(dynamic, 1)
+    for (size_t i = 0; i < comp_cases.size(); ++i) {
+        for (size_t j = 0; j < strats.size(); ++j) {
             for (uint64_t ci = 0; ci < n_cseeds; ++ci) {
+                const auto& cc = comp_cases[i];
+                const auto st = strats[j];
                 const uint64_t seed = 24236000ULL + ci;
                 auto pre_tape = generate_uniform_tape(cc.L, double(TWO_PI_LD), 8192, seed, true);
                 Scene sc(cc.ash, cc.L, cc.start);
@@ -557,8 +571,12 @@ void run_tests(bool quick) {
                 require(w_in_horizon == ref.accepted.size(), "horizon winner count exact match");
             }
         }
+    }
+    for (const auto& cc : comp_cases) {
         std::cout << "  [PASS] Complement rain completion (" << cc.ash.id << ", L=" << cc.L
-                  << ", global/indexed/single_owner x 2 seeds): 0 divergences vs naive_serial_rsa\n";
+                  << ", global/indexed/single_owner x " << n_cseeds
+                  << (n_cseeds == 1 ? " seed" : " seeds")
+                  << "): 0 divergences vs naive_serial_rsa\n" << std::flush;
     }
 }
 
