@@ -37,6 +37,7 @@ Always keep `-fno-fast-math -ffp-contract=off` (and `-frounding-math` for interv
 - [include/rsa_particles.hpp](include/rsa_particles.hpp): `to_particles_shape(geom)` / `to_particles_shape_folded(geom)` $\to$ `sphero_rsa::ShapeDef`, `to_particles_fourier_geom(geom)` $\to$ `PolarFourierRsaGeom`, and `run_particles_task(geom, task)` (dispatches both native `ShapeDef` and continuous `PolarFourier` through the single reusable `sphero_rsa::run_rsa_engine`)
 - [include/rsa_atlas.hpp](include/rsa_atlas.hpp): `to_atlas_shape(geom)` $\to$ `nonconvex_rsa::UnionShape` (automatically applies exact convex fan splitting when a convex polygon has $N > 64$ vertices), `to_atlas_shape_folded(geom)` for opt-in bit-exact verified $C_4$/$C_2$ folding, and `run_atlas_task(geom, task)` (exposing `AtlasVoxelStrategy` / `task.voxel_strategy`)
 - [include/rsa_voxel.hpp](include/rsa_voxel.hpp): `to_voxel_shape2d(geom)` $\to$ `rsa_voxel::Shape2D` (automatically applies exact convex fan splitting for $64 < N \le 248$; throws explicitly if capacity is exceeded or on CPU-only geometries)
+- [include/rsa_rf.hpp](include/rsa_rf.hpp): `run_rf_task(geom, cfg)` dispatching `rsa_input::ParticleGeometry` to the circular-arc disk solver (`engines/disk_rf/`) or the shared adaptive-envelope rigid-body solver (`engines/rf/`)
 - [include/rsa_fourier_collision.hpp](include/rsa_fourier_collision.hpp): standalone pure-STL continuous polar Fourier collision and conservative 3D voxel exclusion kernels (zero polygon discretization)
 
 #### Available builders in `namespace rsa_input`
@@ -121,7 +122,7 @@ Run from the repository root. The default suite needs the CPU build dependencies
 make -j3 check
 ```
 
-The default suite includes `smoke`, `reference-check`, `global-clock-check`, `continuous-check`, `fourier-check` and `voxel-check`. It also checks that edits to internal headers invalidate the right executables. Run `make smoke` for the examples and public interfaces alone.
+The default suite includes `disk-rf-check`, `general-rf-check`, `law-audit-check`, `smoke`, `reference-check`, `global-clock-check`, `continuous-check`, `fourier-check` and `voxel-check`. It also checks that edits to internal headers invalidate the right executables. Run `make smoke` for the examples and public interfaces alone.
 
 | Additional checks | Requirements |
 |---|---|
@@ -170,7 +171,9 @@ Save as `input.json` and run `./build/particles run-batch input.json output.json
 | Full-box continuous Fourier RSA acceptance suite | `make continuous-check` |
 | Continuous Fourier 256-bit MPFR pair/voxel suite | `make fourier-check` |
 | Host strict-voxel parity & GMP/MPFR test | `make voxel-check` |
+| Adaptive sampling, geometry and clock tests | `make disk-rf-check general-rf-check law-audit-check` |
 | Mixed CPU batch | `./build/particles run-batch examples/particles.json build/particles.json --workers 4` |
+| Adaptive CPU batch | `make build/general_rf && ./build/general_rf run-batch examples/particles.json build/general_rf.json --workers 4` |
 | Atlas particle batches (standard default / opt-in global clock) | `./build/atlas run-batch examples/union.json build/union.json --workers 2 [--strategy global]` |
 | Periodic overlap query | `./build/atlas verify-poses engines/atlas/periodic.json build/periodic.json` |
 | Pure and mirror mixtures | `make chirality` with Boost.JSON |
@@ -181,16 +184,20 @@ Save as `input.json` and run `./build/particles run-batch input.json output.json
 
 ## Python interface
 
-The Python entry point uses only the standard library and builds the selected C++ solver on first use. On Debian or Ubuntu the CPU prerequisites are available in `python3`, `build-essential` and `libboost-dev`.
+The Python entry point uses only the standard library and builds the selected C++ solver on first use. On Debian or Ubuntu install `python3`, `build-essential` and `libboost-dev`. Adaptive sampling also requires `libgmp-dev` and `libmpfr-dev`.
 
 ```sh
 python3 rsa.py --shape disk
+python3 rsa.py --shape disk --backend rf --boxes 8 --seed 21
 python3 rsa.py --shape ellipse --aspect 1.85 --boxes 8 --seed 21
 python3 rsa.py --shape geometry/dimer.json --poses --times 1 5 10 -o run.json
+python3 rsa.py --shape geometry/arrow.json --backend rf --L 12 --boxes 4 --seed 42 --times 1 10
 python3 rsa.py --shape vc8 --backend cuda
 ```
 
-The default backend is CPU. CUDA needs a compatible NVIDIA toolkit, a C++20 host compiler and the GMP and MPFR development libraries. To use several GPUs, pass `--gpus N` with `--backend cuda`. For an explicit compilation target, set the `ARCH` environment variable before the first build.
+The default backend is `cpu`. Select the [adaptive CPU sampler](docs/adaptive.md) with `--backend rf` or `backend="rf"`. It uses the same shape files. Its clock is Poisson time with one proposal per unit area per time unit on average. The standard CPU sampler reports proposal counts per unit area. For the same seed these samplers can produce different accepted configurations. With a fixed sampler, enabling the adaptive clock does not change the accepted poses.
+
+CUDA needs a compatible NVIDIA toolkit, a C++20 host compiler and the GMP and MPFR development libraries. To use several GPUs, pass `--gpus N` with `--backend cuda`. For an explicit compilation target, set the `ARCH` environment variable before the first build.
 
 In Python, call `solve` from the checkout or add the checkout to your Python path.
 
@@ -210,15 +217,18 @@ print(r["runs"][0]["curve"])     # proposal density, coverage
 | `--L` | `L` | Side of the periodic square, default 16. Each particle is scaled to unit area. |
 | `--boxes` | `boxes` | Number of independent runs, default 4. |
 | `--seed` | `seed` | First seed, default 1. Subsequent boxes increment the seed by one. |
-| `--backend` | `backend` | `cpu` or `cuda`. |
+| `--backend` | `backend` | `cpu` (default), `cuda`, or `rf` (adaptive CPU sampling). |
 | `--jobs` | `jobs` | CPU concurrency, up to 4 boxes. |
-| `--gpus` | `gpus` | Number of visible GPUs to use, default 1. |
-| `--strategy` | `strategy` | Atlas Stage 2 voxel strategy: `standard` (default), `global`, `indexed`, or `single_owner`. Non-standard strategies apply only to CPU Atlas `union` shapes and raise `ValueError` on other engines or CUDA. |
-| `--poses` | `poses=True` | Include the accepted poses in each box, CPU only. |
-| `--times 1 5 10` | `times=[1, 5, 10]` | Sample the coverage at these proposal densities, CPU only. Larger values extend the initial uniform sampling phase. |
+| `--gpus` | `gpus` | Number of visible GPUs to use, default 1 (`backend='cuda'` only). |
+| `--strategy` | `strategy` | Atlas Stage 2 voxel strategy: `standard` (default), `global`, `indexed`, or `single_owner`. Non-standard strategies apply only to CPU Atlas `union` shapes (`backend='cpu'`) and raise `ValueError` on other backends or engines. |
+| `--max-active-cells` | `max_active_cells` | Optional active-cell cap for `backend='rf'` non-disk shapes. Raises `ValueError` on `cpu`, `cuda`, or centered disks. |
+| `--poses` | `poses=True` | Include the accepted poses in each box (`cpu` and `rf`). |
+| `--times 1 5 10` | `times=[1, 5, 10]` | Sample the coverage at these proposal densities (`cpu` and `rf`). |
 | `-o run.json` | — | Save the full report in a new file and print a summary. By default the full JSON goes to standard output. |
 
 ## Shape definitions
+
+The CPU column covers both `cpu` and `rf` for the shapes below, except for the C-shaped tube and rectangular frame, which require `cpu`.
 
 Supply one object, or a single-shape wrapper such as [vc8.json](geometry/vc8.json). Position and orientation are sampled uniformly. Use a box large enough that periodic images are unambiguous. All lengths in the output refer to the normalized particle.
 
@@ -236,6 +246,14 @@ Supply one object, or a single-shape wrapper such as [vc8.json](geometry/vc8.jso
 | Rectangular C frame | `{"kind":"square_c_frame","w":1.005}` | CPU |
 
 For a union, each primitive is a disk (`x,y,r`), capsule (`x0,y0,x1,y1,r`) or convex polygon (`kind: poly`, `vertices`, optional rounding `r`). Use a convex decomposition for a concave outline. The vertices of a piece must be distinct, ordered counterclockwise and omit the repeated endpoint. Shape Studio users should export **shape.json**. The editable **recipe.json** stores design layers. Curves represented by polygons are solved for the exported geometry.
+
+## Reproducing an incomplete batch
+
+```sh
+python3 rsa.py --backend rf --shape square --L 32 --seed 1221 --boxes 1 --max-active-cells 10000
+```
+
+This deliberately small cell budget exercises the resource limit. The command returns exit code 2. Inspect `runs[0].status`, `remaining_cells` and `fallback_reason`. When any box is incomplete both batch statistics are null. Keep the same seeds when changing the budget. For normal use, omit the limit.
 
 ## Reading the output
 
@@ -259,8 +277,8 @@ For `python3 rsa.py --shape disk --boxes 1`, one example result is
 
 - `coverage` is the accepted area divided by the box area. For unit area it is `accepted / L²`.
 - When all boxes finish, `mean_coverage` is their mean and `standard_error` is the sample standard deviation divided by the square root of the box count. The standard error is null for a single box. If any box is incomplete, both statistics are null.
-- `voxel_eliminated_fp64` means no unresolved placement cells remain under floating-point geometry. `STRICT_SATURATED` (from `voxel_strict --strict-cert`) additionally certifies the full partition with exact interval + GMP/MPFR arithmetic. If any box is incomplete, `complete` is false, both aggregate estimates are null and the CLI exits with code 2. Per-box results remain available.
+- `voxel_eliminated_fp64`, `exact_arc_saturated`, and `exact_envelope_saturated` mean no unresolved placement cells remain under the selected CPU solver. `STRICT_SATURATED` (from `voxel_strict --strict-cert`) additionally certifies the full partition with exact interval + GMP/MPFR arithmetic. If any box is incomplete or triggers a fallback (`envelope_incomplete`, `voxel_incomplete`, `undecided_geometry`, etc.), `complete` is false, both aggregate estimates are null and the CLI exits with code 2. Per-box results remain available.
 - `unresolved_event_time` indicates that the clock could not advance to a finite later time. The returned coverage is partial.
-- `poses` lists `[x, y, angle]` in acceptance order. `curve` lists `[proposals per unit area, coverage]`. Angles are in radians.
+- `poses` lists `[x, y, angle]` in acceptance order. `curve` lists `[time, coverage]` using the selected clock. Angles are in radians.
 - For CPU Atlas runs, each box also reports `requested_strategy`, `actual_strategy`, `strategy_fallback`, and (when a fallback occurred) `strategy_fallback_reason` (or `requested_voxel_strategy` / `actual_voxel_strategy` / `voxel_strategy_fallback` / `voxel_strategy_fallback_reason` in native Atlas JSON).
 - A seed identifies a run for a fixed engine and sampling protocol. Different backends or Stage 2 strategies may generate different trajectories from the same underlying pure-RSA distribution.

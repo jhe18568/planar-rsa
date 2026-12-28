@@ -7,7 +7,7 @@ export OPENBLAS_NUM_THREADS := 1
 export PYTHONDONTWRITEBYTECODE := 1
 FLAGS = -std=c++20 -fopenmp -O3 -march=native -Wall -Wextra
 FP = -fno-fast-math -ffp-contract=off
-.PHONY: all demo test check native-examples native-check reference-check global-clock-check voxel-check fourier-check continuous-check chirality aperture barrier cuda native native-cpu
+.PHONY: all demo test check native-examples native-check reference-check global-clock-check voxel-check fourier-check continuous-check chirality aperture barrier cuda native native-cpu disk-rf-check general-rf-check law-audit-check
 all: build/particles build/unions build/atlas build/aperture
 build:
 	mkdir -p $@
@@ -77,10 +77,11 @@ demo: all
 	./build/unions run-batch examples/union.json build/union.json --workers 1
 	./build/atlas verify-poses engines/atlas/periodic.json build/periodic.json --workers 1
 	./build/aperture run-batch examples/aperture.json build/aperture.json --workers 1
-smoke: demo native-check
+smoke: demo native-check build/general_rf build/disk_rf
 	$(PYTHON) tests/check.py
 	$(PYTHON) tests/test_interface.py
-check: smoke reference-check global-clock-check fourier-check continuous-check voxel-check
+check: smoke reference-check global-clock-check fourier-check continuous-check voxel-check \
+    disk-rf-check general-rf-check law-audit-check
 	$(PYTHON) tests/test_dependencies.py
 test: check
 .PHONY: smoke check-backends check-gpu check-arb benchmark benchmark-check
@@ -95,12 +96,29 @@ check-arb: build/particles
 	$(PYTHON) tests/verify_arb_rigor.py
 	$(PYTHON) engines/cuda/tests/verify_iv_math_arb.py --workers $(JOBS)
 
+build/disk_rf: engines/disk_rf/disk_rf.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -lmpfr -lgmp -o $@
+build/test_disk_rf: tests/test_disk_rf.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -lmpfr -lgmp -o $@
+disk-rf-check: build/disk_rf build/test_disk_rf
+	./build/test_disk_rf
+build/general_rf: engines/general_rf/general_rf.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -lmpfr -lgmp -o $@
+build/test_general_rf: tests/test_general_rf.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -lmpfr -lgmp -o $@
+general-rf-check: build/general_rf build/test_general_rf
+	./build/test_general_rf
+build/test_law_audit: tests/test_law_audit.cpp | build
+	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -lmpfr -lgmp -o $@
+law-audit-check: build/test_law_audit
+	./build/test_law_audit
 build/replay: benchmarks/replay.cpp | build
 	$(CXX) $(DEPFLAGS) $(FLAGS) $(FP) -I. $< -o $@
 benchmark: build/replay build/particles build/atlas
 	$(PYTHON) benchmarks/run.py --boxes 128
-benchmark-check: build/replay build/particles build/atlas
+benchmark-check: build/replay build/particles build/atlas build/general_rf
 	$(PYTHON) benchmarks/run.py --quick --output build/benchmark-smoke.json
+	$(PYTHON) benchmarks/run.py --adaptive --quick --output build/adaptive-smoke.json
 aperture: build/aperture
 	$(PYTHON) -B -m pytest -q -p no:cacheprovider tests/test_aperture.py
 barrier:
@@ -117,5 +135,6 @@ PROGRAMS := build/particles build/unions build/atlas build/aperture build/chiral
     build/test_native_cpp build/test_fourier_collision build/test_continuous_rsa \
     build/test_native_voxel build/naive_serial_rsa build/test_naive_reference \
     build/global_clock_verify build/global_clock_cold build/test_event_clock \
-    build/test_certificate_layout build/test_periodic_pairs build/replay
+    build/test_certificate_layout build/test_periodic_pairs build/replay \
+    build/disk_rf build/test_disk_rf build/general_rf build/test_general_rf build/test_law_audit
 include mk/dependencies.mk

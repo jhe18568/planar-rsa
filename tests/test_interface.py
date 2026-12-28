@@ -126,5 +126,129 @@ class Interface(unittest.TestCase):
             self.assertEqual(summary['mean_coverage'],data['runs'][0]['coverage'])
             self.assertNotEqual(subprocess.run(cmd,cwd=d,capture_output=True).returncode,0)
 
+    def test_rf_backend_contract_and_physics(self):
+        # All supported geometries: presets, files, dict, continuous polar_fourier, non-convex union
+        shapes = [
+            ("disk", "disk_exact_arc", "exact_arc_saturated"),
+            ("square", "general_adaptive_envelope", "exact_envelope_saturated"),
+            ("ellipse", "general_adaptive_envelope", "exact_envelope_saturated"),
+            ("vc8", "general_adaptive_envelope", "exact_envelope_saturated"),
+            (root / "geometry/arrow.json", "general_adaptive_envelope", "exact_envelope_saturated"),
+            (root / "geometry/dimer.json", "general_adaptive_envelope", "exact_envelope_saturated"),
+            (root / "geometry/triangle.json", "general_adaptive_envelope", "exact_envelope_saturated"),
+            ({"id": "f8_cont", "kind": "polar_fourier", "a0": 1.0, "modes": [[8, 0.06, 0.0]]},
+             "general_adaptive_envelope", "exact_envelope_saturated"),
+        ]
+        for shape, exp_path, exp_status in shapes:
+            with self.subTest(shape=shape):
+                kw = dict(L=12, boxes=2, seed=42, backend="rf", poses=True, times=[1, 10])
+                r1 = rsa.solve(shape, jobs=1, **kw)
+                r2 = rsa.solve(shape, jobs=2, **kw)
+                self.assertEqual(r1, r2)
+                self.assertEqual(r1["backend"], "rf")
+                self.assertTrue(r1["complete"])
+                vals = []
+                for idx, row in enumerate(r1["runs"]):
+                    self.assertEqual(row["seed"], 42 + idx)
+                    self.assertEqual(row["status"], exp_status)
+                    self.assertEqual(row["engine_path"], exp_path)
+                    self.assertEqual(row["remaining_cells"], 0)
+                    self.assertAlmostEqual(row["accepted"] / 144.0, row["coverage"])
+                    self.assertEqual(len(row["poses"]), row["accepted"])
+                    self.assertTrue(all(len(p) == 3 for p in row["poses"]))
+                    self.assertEqual([t for t, _ in row["curve"]], [1, 10])
+                    self.assertLessEqual(row["curve"][0][1], row["curve"][1][1])
+                    self.assertLessEqual(row["curve"][1][1], row["coverage"])
+                    vals.append(row["coverage"])
+                self.assertAlmostEqual(r1["mean_coverage"], sum(vals) / 2)
+                self.assertAlmostEqual(r1["standard_error"], abs(vals[0] - vals[1]) / 2)
+
+        # Clock vs no-clock must produce identical spatial trajectories for the same seed
+        for shape in ("disk", "square", root / "geometry/arrow.json"):
+            a = rsa.solve(shape, L=12, boxes=1, seed=77, backend="rf", poses=True, times=[])
+            b = rsa.solve(shape, L=12, boxes=1, seed=77, backend="rf", poses=True, times=[1, 5, 10])
+            self.assertEqual(a["runs"][0]["poses"], b["runs"][0]["poses"])
+
+        # Independent pairwise clearance check on returned disk poses (unit area => D = 2/sqrt(pi))
+        d_out = rsa.solve("disk", L=12, boxes=1, seed=42, backend="rf", poses=True)
+        d_poses = d_out["runs"][0]["poses"]
+        D2 = 4.0 / math.pi
+        for i in range(len(d_poses)):
+            x1, y1, _ = d_poses[i]
+            for j in range(i + 1, len(d_poses)):
+                x2, y2, _ = d_poses[j]
+                dx = (x2 - x1 + 6.0) % 12.0 - 6.0
+                dy = (y2 - y1 + 6.0) % 12.0 - 6.0
+                self.assertGreaterEqual(dx * dx + dy * dy, D2 - 1e-13)
+
+        # A partially completed batch has no saturation mean.
+        inc = rsa.solve("square", L=32, boxes=2, seed=1220, backend="rf", jobs=2,
+                        poses=True, max_active_cells=10000)
+        self.assertFalse(inc["complete"])
+        self.assertIsNone(inc["mean_coverage"])
+        self.assertIsNone(inc["standard_error"])
+        self.assertTrue(any(r["status"] == "envelope_incomplete" and r["remaining_cells"] > 0
+                            and r.get("needs_fallback") is True
+                            and r.get("fallback_reason") == "max_active_cells"
+                            for r in inc["runs"]))
+        for r in inc["runs"]:
+            self.assertEqual(len(r["poses"]), r["accepted"])
+
+        # Same forced failure via CLI must exit with code 2 and write complete=False, mean_coverage=None
+        with tempfile.TemporaryDirectory() as d:
+            out_path = Path(d) / "forced_cap.json"
+            proc = subprocess.run(
+                [sys.executable, str(root / "rsa.py"), "--shape", "square", "--L", "32",
+                 "--boxes", "1", "--seed", "1221", "--jobs", "1", "--backend", "rf",
+                 "--max-active-cells", "10000", "-o", str(out_path)],
+                cwd=root, capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 2)
+            rep = json.loads(out_path.read_text())
+            self.assertFalse(rep["complete"])
+            self.assertIsNone(rep["mean_coverage"])
+            self.assertIsNone(rep["standard_error"])
+            self.assertEqual(rep["runs"][0]["status"], "envelope_incomplete")
+            self.assertGreater(rep["runs"][0]["remaining_cells"], 0)
+
+        # Unsupported options and invalid inputs MUST be clearly rejected with ValueError
+        bad_rf = [
+            {"shape": "square", "backend": "unknown"},
+            {"shape": {"kind": "continuous_c_arc", "rho": 3.5, "q": 1.005}, "backend": "rf"},
+            {"shape": {"kind": "square_c_frame", "w": 1.005}, "backend": "rf"},
+            {"shape": root / "geometry/arrow.json", "backend": "rf", "strategy": "global"},
+            {"shape": "square", "backend": "rf", "gpus": 2},
+            {"shape": "square", "backend": "cpu", "max_active_cells": 10000},
+            {"shape": "disk", "backend": "rf", "max_active_cells": 10000},
+            {"shape": {"kind": "disk_hull", "disks": [[0, 0, 1]]}, "backend": "rf", "max_active_cells": 10000},
+            {"shape": "square", "backend": "rf", "max_active_cells": 0},
+            {"shape": {"kind": "disk", "theta_period": math.pi}, "backend": "rf"},
+            {"shape": {"kind": "polar_fourier", "a0": 1.0, "modes": [[8, 0.06, 0.0]], "theta_period": 1.0}, "backend": "rf"},
+        ]
+        for kwargs in bad_rf:
+            with self.subTest(bad_rf=kwargs):
+                with self.assertRaises(ValueError):
+                    rsa.solve(**kwargs)
+
+    def test_rf_input_and_limits(self):
+        partial = rsa.solve("square", L=32, backend="rf", max_active_cells=1,
+                            boxes=1, poses=True, times=[1])
+        self.assertFalse(partial["complete"])
+        self.assertIsNone(partial["mean_coverage"])
+        self.assertFalse(partial["runs"][0]["complete"])
+        self.assertEqual(partial["runs"][0]["accepted"], 0)
+        self.assertEqual(partial["runs"][0]["poses"], [])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "unused.json"
+            for binary in ["general_rf", "disk_rf"]:
+                command = [root / "build" / binary, "run-batch",
+                           root / "examples/particles.json", output]
+                bad = subprocess.run([*command, "--bogus-flag"], capture_output=True)
+                self.assertNotEqual(bad.returncode, 0)
+                self.assertFalse(output.exists())
+                if binary == "disk_rf":
+                    self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+                    self.assertFalse(output.exists())
+
 if __name__ == '__main__':
     unittest.main()

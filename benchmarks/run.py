@@ -77,6 +77,8 @@ def measured_gpu(command, directory, workers):
 def boxes(directory, method, shape, side, n, workers):
     gpu = method == "cuda"
     source = "geometry/arrow.json" if shape == "arrow" else shape
+    if shape == "threefold":
+        source = dict(kind="polar_fourier", id=shape, a0=1.0, modes=[[3, 0.18, 0.0]])
     particle, engine = rsa._geometry(source, None, gpu)
     spec, result = directory / "input.json", directory / "out"
     if gpu:
@@ -90,11 +92,29 @@ def boxes(directory, method, shape, side, n, workers):
                       tau_prefill=32, verify_overlap=True, voxel_finish=True)
                  for i in range(SEED, SEED + n)]
         spec.write_text(json.dumps(dict(shapes=[particle], tasks=tasks)))
+        if method in ("adaptive", "adaptive-clock"):
+            engine = "general_rf"
         command = [f"build/{engine}", "run-batch", spec, result, "--workers", workers]
+        if method == "adaptive-clock":
+            command.append("--clock")
         _, elapsed, rss = measured(command, directory)
         details = None
     rows = ([json.loads(p.read_text()) for p in (result / "shards").glob("*.json")]
             if gpu else json.loads(result.read_text())["runs"])
+    if method in ("adaptive", "adaptive-clock"):
+        rows.sort(key=lambda row: row["seed"])
+        if [row["seed"] for row in rows] != list(range(SEED, SEED + n)):
+            raise ValueError("missing or duplicate boxes")
+        for row in rows:
+            if (not row["complete"] or row["needs_fallback"] or row["L"] != side
+                    or row["overlap_pairs"] or row["undecided_pairs"] or row["remaining_live_cells"]
+                    or row["endpoint_status"] not in ("exact_envelope_saturated", "exact_arc_saturated")
+                    or abs(row["final_coverage"] - row["final_accepted"] / side**2) > 1e-12):
+                raise ValueError(f"incomplete or invalid box for seed {row['seed']}")
+            if method == "adaptive-clock" and not (row["final_tau"] > 0 and
+                    row["total_wait_trials"] >= row["final_accepted"] and not row["clock_fp64_overflow"]):
+                raise ValueError(f"unusable clock for seed {row['seed']}")
+        return [r["final_accepted"] for r in rows], elapsed, rss, None
     data = rsa._summarize(rows, particle["id"], side, n, SEED, method, False, [])
     if gpu and (sum(details["boxes_by_device"]) != n or any(r["kernel_ms"] <= 0 for r in rows)):
         raise ValueError("missing box or kernel execution")
@@ -135,8 +155,50 @@ def group(results, stage, shape, side, n, methods, repeats):
         results.append(row)
 
 
+def adaptive_suite(report, n, repeats, quick):
+    """Compare solver paths from one checkout on the same CPU."""
+    from math import isfinite
+    core = min(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {core})
+    report["cpu_core"] = core
+    report["binaries"] = {
+        name: hashlib.sha256((ROOT / "build" / name).read_bytes()).hexdigest()
+        for name in ("particles", "atlas", "general_rf")
+    }
+    cases = (("disk", 256), ("square", 32), ("ellipse", 32), ("vc8", 32),
+             ("arrow", 32), ("threefold", 12))
+    methods = ["cpu", "adaptive", "adaptive-clock"]
+    for shape, length in cases:
+        side = 12 if quick else length
+        by_method = {}
+        for i in range(repeats):
+            # Rotate run order. Timings include startup, output and overlap checks.
+            for method in methods[i:] + methods[:i]:
+                with tempfile.TemporaryDirectory() as tmp:
+                    counts, sec, peak, _ = boxes(Path(tmp), method, shape, side, n, 1)
+                if not (sec > 0 and isfinite(sec)):
+                    raise ValueError("invalid elapsed time")
+                row = by_method.setdefault(method, dict(
+                    stage="boxes", shape=shape, L=side, method=method, workers=1,
+                    n=n, accepted=counts, seconds=[], peak_rss_kib=[],
+                    mean_coverage=statistics.mean(counts) / side**2))
+                if row["accepted"] != counts:
+                    raise ValueError(f"{shape} {method}: counts changed between repetitions")
+                row["seconds"].append(sec)
+                row["peak_rss_kib"].append(peak)
+        if by_method["adaptive"]["accepted"] != by_method["adaptive-clock"]["accepted"]:
+            raise ValueError(f"{shape}: enabling the clock changed the accepted counts")
+        for method in methods:
+            row = by_method[method]
+            print(f"{shape:10} {method:15} {1000 * statistics.median(row['seconds']) / n:.3f} ms/box",
+                  flush=True)
+            report["results"].append(row)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adaptive", action="store_true",
+                        help="compare standard and adaptive CPU sampling on six shapes")
     parser.add_argument("--quick", action="store_true", help="small correctness run")
     parser.add_argument("--gpus", type=int, metavar="N", help="compare 1 and N CUDA devices")
     parser.add_argument("--output", type=Path, default=Path("build/benchmark.json"))
@@ -154,31 +216,38 @@ def main():
         report["revision"] = output("git", "rev-parse", "HEAD")
         report["modified"] = bool(output("git", "status", "--porcelain"))
     n, repeats = (2, 1) if args.quick else (8, 3)
-    if args.gpus is not None:
-        os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-        if args.gpus < 1:
-            parser.error("provide a positive GPU count")
-        report["devices"] = output("nvidia-smi", "--query-gpu=name,memory.total,driver_version",
-                                   "--format=csv,noheader").splitlines()
-        report["nvcc"] = output("nvcc", "--version").splitlines()[-2]
-        if len(report["devices"]) < args.gpus:
-            raise RuntimeError("fewer devices than requested")
-        methods = [("cuda", i) for i in sorted({1, args.gpus})]
-        n = max(4 * args.gpus, 16) if args.quick else max(128, 4 * args.gpus)
+    if args.adaptive:
+        if args.gpus is not None or args.L or args.shape:
+            parser.error("--adaptive uses its own CPU cases")
+        if args.boxes is not None and args.boxes < 1:
+            parser.error("need at least one box")
+        adaptive_suite(report, args.boxes or (2 if args.quick else 32), repeats, args.quick)
     else:
-        for shape, count in (("disk", 8192), ("arrow", 512)):
-            group(rows, "prefix", shape, 16, 128 if args.quick else count,
-                  [("serial", 1), ("eager", 1), ("atlas", 1)], repeats)
-        methods = [("cpu", i) for i in ((1, 2) if args.quick else (1, 2, 4))]
-    if args.boxes is not None:
-        if args.boxes < max(size for _, size in methods):
-            parser.error("need at least one box per worker or device")
-        n = args.boxes
-    shapes = (args.shape,) if args.shape else ("disk", "arrow", "vc8")
-    sides = (args.L,) if args.L else ((12,) if args.quick else (16, 32))
-    for shape in shapes:
-        for side in sides:
-            group(rows, "boxes", shape, side, n, methods, repeats)
+        if args.gpus is not None:
+            os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+            if args.gpus < 1:
+                parser.error("provide a positive GPU count")
+            report["devices"] = output("nvidia-smi", "--query-gpu=name,memory.total,driver_version",
+                                       "--format=csv,noheader").splitlines()
+            report["nvcc"] = output("nvcc", "--version").splitlines()[-2]
+            if len(report["devices"]) < args.gpus:
+                raise RuntimeError("fewer devices than requested")
+            methods = [("cuda", i) for i in sorted({1, args.gpus})]
+            n = max(4 * args.gpus, 16) if args.quick else max(128, 4 * args.gpus)
+        else:
+            for shape, count in (("disk", 8192), ("arrow", 512)):
+                group(rows, "prefix", shape, 16, 128 if args.quick else count,
+                      [("serial", 1), ("eager", 1), ("atlas", 1)], repeats)
+            methods = [("cpu", i) for i in ((1, 2) if args.quick else (1, 2, 4))]
+        if args.boxes is not None:
+            if args.boxes < max(size for _, size in methods):
+                parser.error("need at least one box per worker or device")
+            n = args.boxes
+        shapes = (args.shape,) if args.shape else ("disk", "arrow", "vc8")
+        sides = (args.L,) if args.L else ((12,) if args.quick else (16, 32))
+        for shape in shapes:
+            for side in sides:
+                group(rows, "boxes", shape, side, n, methods, repeats)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 

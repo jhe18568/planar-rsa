@@ -33,6 +33,19 @@ else:
 
 The standard error measures variation across finite boxes. To study finite-size effects, repeat the calculation at different box lengths.
 
+## Adaptive sampling on the CPU
+
+Choose `backend="rf"` to sample the available space adaptively. The disk solver clips cells along circular arcs. For rotating shapes, several particles can rule out a region of positions and angles together. Install the GMP and MPFR development libraries (`libgmp-dev` and `libmpfr-dev` on Ubuntu).
+
+```python
+from rsa import solve
+
+result = solve("square", L=32, boxes=4, seed=42, backend="rf", times=[1, 10])
+print(result["complete"], result["mean_coverage"], result["standard_error"])
+```
+
+The default is `cpu`. A change of sampler can change the trajectory for a fixed seed. See [the sampling law and physical clock](docs/adaptive.md) and [how to interpret the output](USAGE.md#reading-the-output).
+
 ## Use the solvers directly
 
 Write a [batch file](examples/particles.json) from any language or include the C++ headers in your own program.
