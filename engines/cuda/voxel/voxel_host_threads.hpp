@@ -36,20 +36,7 @@ inline int detect_affinity_cpus() noexcept {
 class HostThreadPool {
 public:
     explicit HostThreadPool(int n_threads)
-        : n_threads_(std::max(1, n_threads)) {
-        if (n_threads_ > 1) {
-            workers_.reserve(static_cast<size_t>(n_threads_ - 1));
-            try {
-                for (int t = 1; t < n_threads_; ++t) {
-                    workers_.emplace_back([this, t]() { worker_loop(t); });
-                }
-            } catch (...) {
-                // A partially constructed vector of joinable threads would terminate.
-                shutdown();
-                throw;
-            }
-        }
-    }
+        : n_threads_(std::max(1, n_threads)) {}
 
     HostThreadPool(const HostThreadPool&) = delete;
     HostThreadPool& operator=(const HostThreadPool&) = delete;
@@ -76,6 +63,7 @@ public:
             fn(size_t{0}, size_t{0}, n);
             return 1;
         }
+        ensure_started();
         std::function<void(size_t, size_t, size_t)> task_fn = [&](size_t cid, size_t b, size_t e) {
             fn(cid, b, e);
         };
@@ -115,6 +103,21 @@ public:
     }
 
 private:
+    void ensure_started() {
+        if (started_ || n_threads_ <= 1) return;
+        started_ = true;
+        workers_.reserve(static_cast<size_t>(n_threads_ - 1));
+        try {
+            for (int t = 1; t < n_threads_; ++t) {
+                workers_.emplace_back([this, t]() { worker_loop(t); });
+            }
+        } catch (...) {
+            // A partially constructed vector of joinable threads would terminate.
+            shutdown();
+            throw;
+        }
+    }
+
     void shutdown() {
         if (!workers_.empty()) {
             {
@@ -164,6 +167,7 @@ private:
     }
 
     int n_threads_ = 1;
+    bool started_ = false;
     std::vector<std::thread> workers_;
     std::mutex mu_;
     std::condition_variable cv_start_;

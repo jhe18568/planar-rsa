@@ -8,12 +8,67 @@
 
 #include "initial_grid.cuh"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 namespace rsa_voxel {
+
+// Exact O(N) LSD radix sort matching the Morton Z-order comparator
+// (morton3d(ix,iy,it), ix, iy, it). When all coordinate bit-widths <= 21,
+// Morton keys are unique within that range, so no tie-break is needed.
+inline void sort_voxels_morton_host(
+    std::vector<DyadicVoxel>& active,
+    uint8_t lx, uint8_t ly, uint8_t lt,
+    bool multi_chart = false
+) {
+    const size_t n = active.size();
+    if (n <= 1u) return;
+    const uint8_t lt_bits = static_cast<uint8_t>(lt + (multi_chart ? 1u : 0u));
+    const uint8_t max_l = std::max(lx, std::max(ly, lt_bits));
+    if (max_l > 21u || n < 256u) {
+        std::sort(active.begin(), active.end(), [](const DyadicVoxel& a, const DyadicVoxel& b) {
+            const uint64_t ma = morton3d(a.ix, a.iy, a.it);
+            const uint64_t mb = morton3d(b.ix, b.iy, b.it);
+            if (ma != mb) return ma < mb;
+            return std::tie(a.ix, a.iy, a.it) < std::tie(b.ix, b.iy, b.it);
+        });
+        return;
+    }
+    struct KeyVox {
+        uint64_t key;
+        DyadicVoxel v;
+    };
+    std::vector<KeyVox> buf(n), tmp(n);
+    uint64_t key_or = 0ULL;
+    for (size_t i = 0; i < n; ++i) {
+        const uint64_t k = morton3d(active[i].ix, active[i].iy, active[i].it);
+        key_or |= k;
+        buf[i] = {k, active[i]};
+    }
+    for (int shift = 0; shift < 64 && (key_or >> shift) != 0ULL; shift += 8) {
+        std::array<uint32_t, 256> counts{};
+        for (size_t i = 0; i < n; ++i) {
+            ++counts[static_cast<size_t>((buf[i].key >> shift) & 0xFFu)];
+        }
+        uint32_t sum = 0;
+        for (size_t b = 0; b < 256; ++b) {
+            const uint32_t c = counts[b];
+            counts[b] = sum;
+            sum += c;
+        }
+        for (size_t i = 0; i < n; ++i) {
+            const size_t d = static_cast<size_t>((buf[i].key >> shift) & 0xFFu);
+            tmp[counts[d]++] = buf[i];
+        }
+        buf.swap(tmp);
+    }
+    for (size_t i = 0; i < n; ++i) active[i] = buf[i].v;
+}
 
 inline double init_column_cutoff(const Shape2D& sh, double L, uint8_t lx, bool strict) {
     const double step = std::ldexp(L, -static_cast<int>(lx));

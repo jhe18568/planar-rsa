@@ -82,18 +82,24 @@ inline bool private_dfs_prove_voxel(
     --budget;
 
     if (!skip_root_checks || depth > 0) {
-        CertLeaf lf{};
-        if (tier_a_single_owner_kill_iv(sh, grid, v, lx, ly, lt, half_angle_mode, 0, lf)) {
-            out_subleaves.push_back(lf);
-            return true;
-        }
-        if (tier_b_four_corner_kill_iv(sh, grid, v, lx, ly, lt, half_angle_mode, lf)) {
-            out_subleaves.push_back(lf);
-            return true;
-        }
-        if (tier_b_farkas_kill_iv(sh, grid, v, lx, ly, lt, half_angle_mode, lf)) {
-            out_subleaves.push_back(lf);
-            return true;
+        if (!half_angle_mode) {
+            if (tier_a_single_owner_kill_fp64(sh, grid, v, lx, ly, lt, 0)) return true;
+            if (tier_b_four_corner_kill_fp64(sh, grid, v, lx, ly, lt)) return true;
+            if (tier_b_farkas_kill_fp64(sh, grid, v, lx, ly, lt)) return true;
+        } else {
+            CertLeaf lf{};
+            if (tier_a_single_owner_kill_iv(sh, grid, v, lx, ly, lt, true, 0, lf)) {
+                out_subleaves.push_back(lf);
+                return true;
+            }
+            if (tier_b_four_corner_kill_iv(sh, grid, v, lx, ly, lt, true, lf)) {
+                out_subleaves.push_back(lf);
+                return true;
+            }
+            if (tier_b_farkas_kill_iv(sh, grid, v, lx, ly, lt, true, lf)) {
+                out_subleaves.push_back(lf);
+                return true;
+            }
         }
     }
     if (depth >= max_depth || budget < 2) return false;

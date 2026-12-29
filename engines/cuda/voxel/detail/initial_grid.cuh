@@ -8,7 +8,7 @@ namespace rsa_voxel {
 
 // Scan columns in the original CSR/image order. A whole-column witness covers
 // every orientation in its chart, so emit it only once.
-template<bool Strict, class Keep, class Kill>
+template<bool Strict, ShapeDispatch Kind = ShapeDispatch::Any, class Keep, class Kill>
 VX_HD inline void init_column(const Shape2D& sh, const CsrGridView& g, uint32_t ix, uint32_t iy,
                               uint8_t lx, uint8_t ly, uint8_t lt, uint32_t nt, double cutoff2,
                               Keep keep, Kill kill) {
@@ -74,7 +74,7 @@ VX_HD inline void init_column(const Shape2D& sh, const CsrGridView& g, uint32_t 
             CertLeaf lf{};
             if (tier_a_single_owner_kill_iv(sh, g, v, lx, ly, lt, true, 0, lf)) kill(lf);
             else keep(v);
-        } else if (!tier_a_single_owner_kill_fp64(sh, g, v, lx, ly, lt, 0)) {
+        } else if (!tier_a_single_owner_kill_fp64<Kind>(sh, g, v, lx, ly, lt, 0)) {
             keep(v);
         }
     }

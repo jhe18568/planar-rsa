@@ -15,6 +15,7 @@ struct dim3 { unsigned x, y, z; };
 static const dim3 blockIdx{0,0,0}, blockDim{1,1,1}, threadIdx{0,0,0};
 #if defined(__CUDA_ARCH__)
 // Minimal PTX intrinsic mocks ONLY for local g++ -D__CUDA_ARCH__=700 device-pass check
+inline int __ffs(int x) { return __builtin_ffs(x); }
 inline uint32_t __umulhi(uint32_t a, uint32_t b) { return static_cast<uint32_t>((uint64_t(a) * b) >> 32); }
 inline uint64_t __umul64hi(uint64_t a, uint64_t b) { return static_cast<uint64_t>((static_cast<unsigned __int128>(a) * b) >> 64); }
 inline long long __double_as_longlong(double x) { long long r; std::memcpy(&r, &x, 8); return r; }

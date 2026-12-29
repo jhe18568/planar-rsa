@@ -23,6 +23,7 @@ struct HostCsrGrid {
     int32_t use_grid = 0;
     std::vector<int32_t> cell_offsets;
     std::vector<int32_t> cell_pids;
+    std::vector<int32_t> cur_scratch;
 
     void init(double box_L, double r_max) {
         L = box_L;
@@ -68,10 +69,10 @@ struct HostCsrGrid {
         for (size_t c = 0; c < ncells; ++c) {
             cell_offsets[c + 1] += cell_offsets[c];
         }
-        std::vector<int32_t> cur = cell_offsets;
+        cur_scratch = cell_offsets;
         for (size_t i = 0; i < n; ++i) {
             const int32_t c = cid(placed[i].x, placed[i].y);
-            cell_pids[static_cast<size_t>(cur[static_cast<size_t>(c)]++)] = static_cast<int32_t>(i);
+            cell_pids[static_cast<size_t>(cur_scratch[static_cast<size_t>(c)]++)] = static_cast<int32_t>(i);
         }
     }
 

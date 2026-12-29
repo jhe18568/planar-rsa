@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -197,12 +198,22 @@ def _voxel(exe, shape, L, boxes, seed, gpus, tmp):
     spec = tmp/"particle.json"
     spec.write_text(json.dumps(shape, allow_nan=False))
     args = [exe, "--shape-json", spec, "--L", L, "--seeds", boxes,
-            "--seed-base", seed, "--gpus", gpus, "--tau-prefill", 32]
+            "--seed-base", seed, "--gpus", gpus,
+            "--tau-prefill", 32, "--no-fsync"]
     info = _run(args + ["--inspect"])
-    radius = float(info.split("r_max=")[1].split()[0])
+    # The first line includes the user-supplied shape name. Read the
+    # compiled values from the geometry line, even if the name spans lines.
+    metrics = re.findall(r"^\s*area=(\S+)[^\n]*?\br_max=(\S+)", info, re.MULTILINE)
+    if not metrics:
+        raise RuntimeError("could not parse compiled CUDA shape metrics")
+    area, radius = map(float, metrics[-1])
+    if not math.isclose(area, 1, rel_tol=1e-7):
+        raise ValueError("geometry was not normalized to unit area")
+    if not math.isfinite(radius) or radius <= 0:
+        raise ValueError("invalid CUDA shape radius")
     if L <= 4 * radius:
         raise ValueError("box too small for nearest-image geometry; increase L")
-    _run(args + ["--out-dir", tmp/"output"])
+    _run(args + ["--out-dir", tmp/"output"], allowed_rc=(0, 2))
     return [json.loads(p.read_text()) for p in (tmp/"output/shards").glob("*.json")]
 
 

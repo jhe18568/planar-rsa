@@ -15,6 +15,8 @@
 
 namespace rsa_voxel {
 
+class HostThreadPool;
+
 #if defined(__CUDACC__)
 struct DeviceWorkspace;
 #endif
@@ -23,6 +25,7 @@ struct VoxelRunConfig {
 #if defined(__CUDACC__)
     DeviceWorkspace* workspace = nullptr;
 #endif
+    HostThreadPool* host_pool = nullptr;
     double L = 20.0;
     uint64_t seed = 0;
     double tau_prefill = 1024.0;

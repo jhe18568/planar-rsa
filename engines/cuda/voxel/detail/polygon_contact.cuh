@@ -332,6 +332,112 @@ VX_HD VX_NOINLINE TriBool poly_prim_pd_gt_iv(
     return TriBool::Ambiguous;
 }
 
+// Fast inline sharp Poly-Poly SAT with precomputed relative rotation and shifts
+// This path is specific to polygon pairs.
+VX_HD VX_INLINE TriBool poly_poly_sat_pre_fp64(
+    const Shape2D& sh, int pa, int pb,
+    double cr, double sr,
+    double shAx, double shAy,
+    double shBx, double shBy,
+    double delta
+) noexcept {
+    const double guard = sh.geom_guard;
+    const int nva = static_cast<int>(sh.prim_nv[pa]);
+    const int nvb = static_cast<int>(sh.prim_nv[pb]);
+    const int oa = static_cast<int>(sh.prim_voff[pa]);
+    const int ob = static_cast<int>(sh.prim_voff[pb]);
+    bool any_ambig = false;
+
+    for (int i = 0; i < nva; ++i) {
+        const double nAx = sh.poly_nx[oa + i];
+        const double nAy = sh.poly_ny[oa + i];
+        const double hA = sh.poly_vx[oa + i] * nAx + sh.poly_vy[oa + i] * nAy;
+        const double uBx = -(cr * nAx + sr * nAy);
+        const double uBy = sr * nAx - cr * nAy;
+        double best_b = sh.poly_vx[ob] * uBx + sh.poly_vy[ob] * uBy;
+        for (int j = 1; j < nvb; ++j) {
+            const double val = sh.poly_vx[ob + j] * uBx + sh.poly_vy[ob + j] * uBy;
+            if (val > best_b) best_b = val;
+        }
+        const double m = (hA + best_b - (shAx * nAx + shAy * nAy)) - delta;
+        if (m < -guard) return TriBool::CertainFalse;
+        if (m <= guard) any_ambig = true;
+    }
+    for (int i = 0; i < nvb; ++i) {
+        const double nBx = sh.poly_nx[ob + i];
+        const double nBy = sh.poly_ny[ob + i];
+        const double hB = (sh.poly_vx[ob + i] * nBx + sh.poly_vy[ob + i] * nBy) +
+                          (shBx * nBx + shBy * nBy);
+        const double uAx = -(cr * nBx - sr * nBy);
+        const double uAy = -(sr * nBx + cr * nBy);
+        double best_a = sh.poly_vx[oa] * uAx + sh.poly_vy[oa] * uAy;
+        for (int j = 1; j < nva; ++j) {
+            const double val = sh.poly_vx[oa + j] * uAx + sh.poly_vy[oa + j] * uAy;
+            if (val > best_a) best_a = val;
+        }
+        const double m = (best_a + hB) - delta;
+        if (m < -guard) return TriBool::CertainFalse;
+        if (m <= guard) any_ambig = true;
+    }
+    return any_ambig ? TriBool::Ambiguous : TriBool::CertainTrue;
+}
+
+// Single-pass exact 4-corner SAT for sharp convex Poly-Poly over rectangle [cx-hx, cx+hx] x [cy-hy, cy+hy].
+// Exact mathematical identity: min_{4 corners} min_k f_k(d) == min_k (f_k(center) - |u_kx|*hx - |u_ky|*hy).
+// Test all four corners in a single pass over the edges.
+VX_HD VX_INLINE bool poly_poly_box4c_kill_fp64(
+    const Shape2D& sh, int pa, int pb,
+    double c1, double s1, double c2, double s2,
+    double cr, double sr,
+    double shAx, double shAy,
+    double shBx, double shBy,
+    double hx, double hy,
+    double delta_4c
+) noexcept {
+    const double req = delta_4c + sh.geom_guard + 1e-12;
+    const int nva = static_cast<int>(sh.prim_nv[pa]);
+    const int nvb = static_cast<int>(sh.prim_nv[pb]);
+    const int oa = static_cast<int>(sh.prim_voff[pa]);
+    const int ob = static_cast<int>(sh.prim_voff[pb]);
+
+    for (int i = 0; i < nva; ++i) {
+        const double nAx = sh.poly_nx[oa + i];
+        const double nAy = sh.poly_ny[oa + i];
+        const double hA = sh.poly_vx[oa + i] * nAx + sh.poly_vy[oa + i] * nAy;
+        const double uBx = -(cr * nAx + sr * nAy);
+        const double uBy = sr * nAx - cr * nAy;
+        double best_b = sh.poly_vx[ob] * uBx + sh.poly_vy[ob] * uBy;
+        for (int j = 1; j < nvb; ++j) {
+            const double val = sh.poly_vx[ob + j] * uBx + sh.poly_vy[ob + j] * uBy;
+            if (val > best_b) best_b = val;
+        }
+        const double ux_w = c1 * nAx - s1 * nAy;
+        const double uy_w = s1 * nAx + c1 * nAy;
+        const double box_rad = rsa_iv::detail::abs_d(ux_w) * hx + rsa_iv::detail::abs_d(uy_w) * hy;
+        const double m_min = hA + best_b - (shAx * nAx + shAy * nAy) - box_rad;
+        if (!(m_min > req)) return false;
+    }
+    for (int i = 0; i < nvb; ++i) {
+        const double nBx = sh.poly_nx[ob + i];
+        const double nBy = sh.poly_ny[ob + i];
+        const double hB = (sh.poly_vx[ob + i] * nBx + sh.poly_vy[ob + i] * nBy) +
+                          (shBx * nBx + shBy * nBy);
+        const double uAx = -(cr * nBx - sr * nBy);
+        const double uAy = -(sr * nBx + cr * nBy);
+        double best_a = sh.poly_vx[oa] * uAx + sh.poly_vy[oa] * uAy;
+        for (int j = 1; j < nva; ++j) {
+            const double val = sh.poly_vx[oa + j] * uAx + sh.poly_vy[oa + j] * uAy;
+            if (val > best_a) best_a = val;
+        }
+        const double vx_w = c2 * nBx - s2 * nBy;
+        const double vy_w = s2 * nBx + c2 * nBy;
+        const double box_rad = rsa_iv::detail::abs_d(vx_w) * hx + rsa_iv::detail::abs_d(vy_w) * hy;
+        const double m_min = best_a + hB - box_rad;
+        if (!(m_min > req)) return false;
+    }
+    return true;
+}
+
 // Fast guarded FP64 Tri-State Poly-Poly / Capsule-Poly / Disk-Poly PD > delta
 VX_HD VX_NOINLINE TriBool poly_prim_pd_gt_tri(
     const Shape2D& sh, int pa, int pb,
@@ -382,44 +488,72 @@ VX_HD VX_NOINLINE TriBool poly_prim_pd_gt_tri(
         }
         return v2_rot({i == 0 ? sh.prim_x0[pb] : sh.prim_x1[pb], i == 0 ? sh.prim_y0[pb] : sh.prim_y1[pb]}, c2, s2);
     };
-    auto supp_a = [&](Vec2 u) noexcept -> double {
-        double best = v2_dot(get_va(0), u);
-        for (int i = 1; i < nva; ++i) {
-            const double val = v2_dot(get_va(i), u);
-            if (val > best) best = val;
-        }
-        return best;
-    };
-    auto supp_b = [&](Vec2 u) noexcept -> double {
-        double best = v2_dot(get_vb(0), u);
-        for (int i = 1; i < nvb; ++i) {
-            const double val = v2_dot(get_vb(i), u);
-            if (val > best) best = val;
-        }
-        return best;
-    };
 
     if (need >= 0.0) {
         if (ka == PrimKind::Disk || kb == PrimKind::Disk) return TriBool::CertainFalse;
+        // Rotate the test normal into the other polygon's frame.
+        const double cr = c1 * c2 + s1 * s2; // cos(t2 - t1)
+        const double sr = c1 * s2 - s1 * c2; // sin(t2 - t1)
+        const double shAx = c1 * shift.x + s1 * shift.y;
+        const double shAy = -s1 * shift.x + c1 * shift.y;
+        const double shBx = c2 * shift.x + s2 * shift.y;
+        const double shBy = -s2 * shift.x + c2 * shift.y;
+        auto supp_a_loc = [&](double ux, double uy) noexcept -> double {
+            if (ka == PrimKind::Poly) {
+                const int oa = static_cast<int>(sh.prim_voff[pa]);
+                double best = sh.poly_vx[oa] * ux + sh.poly_vy[oa] * uy;
+                for (int i = 1; i < nva; ++i) {
+                    const double val = sh.poly_vx[oa + i] * ux + sh.poly_vy[oa + i] * uy;
+                    if (val > best) best = val;
+                }
+                return best;
+            }
+            const double v0 = sh.prim_x0[pa] * ux + sh.prim_y0[pa] * uy;
+            const double v1 = sh.prim_x1[pa] * ux + sh.prim_y1[pa] * uy;
+            return (v0 > v1) ? v0 : v1;
+        };
+        auto supp_b_loc = [&](double ux, double uy) noexcept -> double {
+            if (kb == PrimKind::Poly) {
+                const int ob = static_cast<int>(sh.prim_voff[pb]);
+                double best = sh.poly_vx[ob] * ux + sh.poly_vy[ob] * uy;
+                for (int i = 1; i < nvb; ++i) {
+                    const double val = sh.poly_vx[ob + i] * ux + sh.poly_vy[ob + i] * uy;
+                    if (val > best) best = val;
+                }
+                return best;
+            }
+            const double v0 = sh.prim_x0[pb] * ux + sh.prim_y0[pb] * uy;
+            const double v1 = sh.prim_x1[pb] * ux + sh.prim_y1[pb] * uy;
+            return (v0 > v1) ? v0 : v1;
+        };
         bool any_ambig = false;
         if (ka == PrimKind::Poly) {
             const int oa = static_cast<int>(sh.prim_voff[pa]);
             for (int i = 0; i < nva; ++i) {
-                const Vec2 u = v2_rot({sh.poly_nx[oa + i], sh.poly_ny[oa + i]}, c1, s1);
-                const double hA = v2_dot(get_va(i), u);
-                const double hBn = supp_b({-u.x, -u.y}) - v2_dot(shift, u);
+                const double nAx = sh.poly_nx[oa + i];
+                const double nAy = sh.poly_ny[oa + i];
+                const double hA = sh.poly_vx[oa + i] * nAx + sh.poly_vy[oa + i] * nAy;
+                // -u in B's local frame = -R(t1 - t2) nA
+                const double uBx = -(cr * nAx + sr * nAy);
+                const double uBy = sr * nAx - cr * nAy;
+                const double hBn = supp_b_loc(uBx, uBy) - (shAx * nAx + shAy * nAy);
                 const double m = (hA + hBn) - need;
                 if (m < -guard) return TriBool::CertainFalse;
                 if (m <= guard) any_ambig = true;
             }
         } else {
-            const Vec2 e = v2_sub(get_va(1), get_va(0));
-            const double len = vx_sqrt(v2_norm2(e));
+            const double ex = sh.prim_x1[pa] - sh.prim_x0[pa];
+            const double ey = sh.prim_y1[pa] - sh.prim_y0[pa];
+            const double len = vx_sqrt(ex * ex + ey * ey);
             if (len <= 1e-30) return TriBool::Ambiguous;
-            const Vec2 u{e.y / len, -e.x / len};
+            const double nAx = ey / len;
+            const double nAy = -ex / len;
             for (int sgn = -1; sgn <= 1; sgn += 2) {
-                const Vec2 us{sgn * u.x, sgn * u.y};
-                const double m = (supp_a(us) + supp_b({-us.x, -us.y}) - v2_dot(shift, us)) - need;
+                const double ux = sgn * nAx;
+                const double uy = sgn * nAy;
+                const double uBx = -(cr * ux + sr * uy);
+                const double uBy = sr * ux - cr * uy;
+                const double m = (supp_a_loc(ux, uy) + supp_b_loc(uBx, uBy) - (shAx * ux + shAy * uy)) - need;
                 if (m < -guard) return TriBool::CertainFalse;
                 if (m <= guard) any_ambig = true;
             }
@@ -427,21 +561,31 @@ VX_HD VX_NOINLINE TriBool poly_prim_pd_gt_tri(
         if (kb == PrimKind::Poly) {
             const int ob = static_cast<int>(sh.prim_voff[pb]);
             for (int i = 0; i < nvb; ++i) {
-                const Vec2 u = v2_rot({sh.poly_nx[ob + i], sh.poly_ny[ob + i]}, c2, s2);
-                const double hB = v2_dot(get_vb(i), u) + v2_dot(shift, u);
-                const double hAn = supp_a({-u.x, -u.y});
+                const double nBx = sh.poly_nx[ob + i];
+                const double nBy = sh.poly_ny[ob + i];
+                const double hB = (sh.poly_vx[ob + i] * nBx + sh.poly_vy[ob + i] * nBy) +
+                                  (shBx * nBx + shBy * nBy);
+                // -u in A's local frame = -R(t2 - t1) nB
+                const double uAx = -(cr * nBx - sr * nBy);
+                const double uAy = -(sr * nBx + cr * nBy);
+                const double hAn = supp_a_loc(uAx, uAy);
                 const double m = (hAn + hB) - need;
                 if (m < -guard) return TriBool::CertainFalse;
                 if (m <= guard) any_ambig = true;
             }
         } else {
-            const Vec2 e = v2_sub(get_vb(1), get_vb(0));
-            const double len = vx_sqrt(v2_norm2(e));
+            const double ex = sh.prim_x1[pb] - sh.prim_x0[pb];
+            const double ey = sh.prim_y1[pb] - sh.prim_y0[pb];
+            const double len = vx_sqrt(ex * ex + ey * ey);
             if (len <= 1e-30) return TriBool::Ambiguous;
-            const Vec2 u{e.y / len, -e.x / len};
+            const double nBx = ey / len;
+            const double nBy = -ex / len;
             for (int sgn = -1; sgn <= 1; sgn += 2) {
-                const Vec2 us{sgn * u.x, sgn * u.y};
-                const double m = (supp_a({-us.x, -us.y}) + supp_b(us) + v2_dot(shift, us)) - need;
+                const double ux = sgn * nBx;
+                const double uy = sgn * nBy;
+                const double uAx = -(cr * ux - sr * uy);
+                const double uAy = -(sr * ux + cr * uy);
+                const double m = (supp_a_loc(uAx, uAy) + supp_b_loc(ux, uy) + (shBx * ux + shBy * uy)) - need;
                 if (m < -guard) return TriBool::CertainFalse;
                 if (m <= guard) any_ambig = true;
             }

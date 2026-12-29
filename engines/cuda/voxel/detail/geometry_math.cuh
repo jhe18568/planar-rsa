@@ -40,6 +40,48 @@ VX_HD VX_INLINE double vx_roundoff(double scale) noexcept {
     return VX_FP_GUARD * scale + 64.0 * 4.940656458412465441765687928682213724e-324;
 }
 
+VX_HD VX_INLINE double vx_log(double x) noexcept {
+#if defined(__CUDA_ARCH__)
+    return ::log(x);
+#else
+    return std::log(x);
+#endif
+}
+
+VX_HD VX_INLINE double vx_atan2(double y, double x) noexcept {
+#if defined(__CUDA_ARCH__)
+    return ::atan2(y, x);
+#else
+    return std::atan2(y, x);
+#endif
+}
+
+// Evaluate rotations in double precision for the standard path.
+// Certificate generation uses interval trigonometry.
+VX_HD VX_INLINE void vx_sincos_fp64(double angle, double& c_out, double& s_out) noexcept {
+#if defined(__CUDA_ARCH__) && !defined(VOXEL_MOCK_CUDA_SM70)
+    ::sincos(angle, &s_out, &c_out);
+#else
+    c_out = std::cos(angle);
+    s_out = std::sin(angle);
+#endif
+}
+
+VX_HD VX_INLINE int vx_ctz32(uint32_t m) noexcept {
+#if defined(__CUDA_ARCH__) && !defined(VOXEL_MOCK_CUDA_SM70)
+    return __ffs(static_cast<int>(m)) - 1;
+#else
+    return __builtin_ctz(m);
+#endif
+}
+
+enum class ShapeDispatch : int {
+    Any = -1,
+    Disk = 0,
+    ArcSpline = 1,
+    PrimUnion = 2,
+};
+
 // ============================================================================
 // Strict FMA-Based Double-Double (dd_math)
 //    Replaces x87 80-bit long double everywhere in rotation verification.

@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <ratio>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,77 @@ struct UndecidedOverlap {};
 inline bool require_decided_overlap(int verdict) {
     if (verdict < 0) throw UndecidedOverlap{};
     return verdict != 0;
+}
+
+// Independent exact Stage-3 periodic overlap audit for non-strict FP64 mode.
+// Uses a standalone X-axis sweep (zero dependence on HostCsrGrid) whenever the
+// periodic cutoff 2*r_max + 1e-6 is strictly below L/2, falling back to full
+// O(N^2) pairwise checks for small boxes or out-of-range coordinates.
+template<class PairOverlapFn>
+inline int audit_overlaps_fp64_independent(
+    const Shape2D& sh,
+    double L,
+    bool use_grid,
+    const std::vector<DevicePose>& placed,
+    HostThreadPool& pool,
+    const PairOverlapFn& pair_overlap
+) {
+    const size_t n_pl = placed.size();
+    if (n_pl < 2u) return 0;
+
+    const double r_sweep = 2.0 * sh.r_max + 1e-6 + 1e-9;
+    bool can_sweep = use_grid && (n_pl >= 128u) && (2.0 * r_sweep < L);
+    if (can_sweep) {
+        for (size_t i = 0; i < n_pl; ++i) {
+            if (!(placed[i].x >= 0.0 && placed[i].x < L)) {
+                can_sweep = false;
+                break;
+            }
+        }
+    }
+
+    std::atomic<int> ov_atom{0};
+    if (can_sweep) {
+        struct SweepEntry { double x; uint32_t idx; };
+        std::vector<SweepEntry> order(n_pl);
+        for (size_t i = 0; i < n_pl; ++i) order[i] = {placed[i].x, static_cast<uint32_t>(i)};
+        std::sort(order.begin(), order.end(), [](const SweepEntry& a, const SweepEntry& b) {
+            return a.x < b.x;
+        });
+        pool.parallel_chunks(n_pl, 64, [&](size_t /*cid*/, size_t a0, size_t a1) {
+            int local_ov = 0;
+            for (size_t a = a0; a < a1; ++a) {
+                const double xa = order[a].x;
+                const auto& pa = placed[order[a].idx];
+                // Case 1: forward non-wrapping pairs x_b - x_a <= r_sweep.
+                for (size_t b = a + 1u; b < n_pl; ++b) {
+                    if (order[b].x - xa > r_sweep) break;
+                    if (pair_overlap(pa, placed[order[b].idx])) ++local_ov;
+                }
+                // Case 2: periodic wrap-around pairs (x_a + L) - x_b <= r_sweep.
+                // Mutually exclusive with Case 1 because 2 * r_sweep < L.
+                if (xa <= r_sweep) {
+                    const double wrap_min = xa + (L - r_sweep);
+                    for (size_t b = n_pl; b-- > a + 1u;) {
+                        if (order[b].x < wrap_min) break;
+                        if (pair_overlap(pa, placed[order[b].idx])) ++local_ov;
+                    }
+                }
+            }
+            if (local_ov > 0) ov_atom.fetch_add(local_ov, std::memory_order_relaxed);
+        });
+    } else {
+        pool.parallel_chunks(n_pl, 256, [&](size_t /*cid*/, size_t i0, size_t i1) {
+            int local_ov = 0;
+            for (size_t i = i0; i < i1; ++i) {
+                for (size_t j = i + 1; j < n_pl; ++j) {
+                    if (pair_overlap(placed[i], placed[j])) ++local_ov;
+                }
+            }
+            if (local_ov > 0) ov_atom.fetch_add(local_ov, std::memory_order_relaxed);
+        });
+    }
+    return ov_atom.load(std::memory_order_relaxed);
 }
 
 inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRunConfig& cfg) {
@@ -65,7 +137,13 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
     insert_taus.reserve(static_cast<size_t>(std::min(0.68 * area_box, 65536.0)) + 64);
 
     const int host_threads = std::max(1, cfg.host_threads);
-    HostThreadPool pool(host_threads);
+    std::unique_ptr<HostThreadPool> local_pool;
+    HostThreadPool* pool_ptr = cfg.host_pool;
+    if (!pool_ptr) {
+        local_pool = std::make_unique<HostThreadPool>(host_threads);
+        pool_ptr = local_pool.get();
+    }
+    HostThreadPool& pool = *pool_ptr;
 
     HostCsrGrid grid;
     grid.init(L, sh.r_max);
@@ -154,7 +232,14 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
 #if defined(__CUDACC__)
     DeviceWorkspace local_workspace;
     auto& ws = cfg.workspace ? *cfg.workspace : local_workspace;
-    if (cfg.use_gpu) ws.begin_shard(cfg.gpu_id, sh, std::max(prefill_batch, cfg.phase_a_batch_size));
+    if (cfg.use_gpu) {
+        const size_t pose_hint = static_cast<size_t>(std::min(0.75 * area_box, 131072.0)) + 512u;
+        ws.begin_shard(cfg.gpu_id, sh, std::max(prefill_batch, cfg.phase_a_batch_size), cfg.voxel_finish,
+                       std::max<size_t>(4096u, pose_hint));
+    }
+    const bool gpu_resident = cfg.use_gpu && !cfg.strict_cert;
+#else
+    const bool gpu_resident = false;
 #endif
 
     // Helper: run one deterministic speculative batch (on GPU when CUDA, on host otherwise)
@@ -166,16 +251,30 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
         uint32_t batch_sz,
         double rate_env,
         double tau_limit,
-        std::vector<uint32_t>* out_accepted_voxels
+        std::vector<uint32_t>* out_accepted_voxels,
+        uint64_t active_gen = 0ULL,
+        bool use_resident_active = false
     ) -> uint32_t {
         batch_cands.clear();
+        double gpu_dt_sum = 0.0;
+        bool has_gpu_dt_sum = false;
 #if defined(__CUDACC__)
         if (cfg.use_gpu) {
-            kernel_ms_accum += ws.propose(ws.grid_view(grid, placed), active_ptr, n_active,
-                lx, ly, lt, cfg.seed, global_prop_idx, batch_sz, strict_iv_mode, cfg.rng_kind, batch_cands);
+            double* dt_out = (gpu_resident && tau_limit < 0.0) ? &gpu_dt_sum : nullptr;
+            if (use_resident_active) {
+                kernel_ms_accum += ws.propose_resident(ws.grid_view(grid, placed), n_active,
+                    lx, ly, lt, cfg.seed, global_prop_idx, batch_sz, cfg.rng_kind, batch_cands, dt_out);
+            } else {
+                kernel_ms_accum += ws.propose(ws.grid_view(grid, placed), active_ptr, n_active,
+                    lx, ly, lt, cfg.seed, global_prop_idx, batch_sz, strict_iv_mode, cfg.rng_kind,
+                    batch_cands, active_gen, dt_out);
+            }
+            has_gpu_dt_sum = (dt_out != nullptr);
         } else
 #endif
         {
+            (void)active_gen;
+            (void)use_resident_active;
             const auto gv = grid.view(placed);
             if (pool.size() <= 1 || batch_sz < 256u) {
                 auto evaluate = [&]<bool Strict>() {
@@ -222,8 +321,30 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             }
         }
 
+        // Fast-path deterministic GPU clock advance on zero-survivor Phase A batches
+        // (tau_limit < 0, zero accepted proposals -> skips 4096 serial host std::log calls).
+        if (tau_limit < 0.0 && batch_cands.empty() && has_gpu_dt_sum) {
+            tau_phys += gpu_dt_sum / std::max(1e-300, rate_env);
+            gross_proposals += static_cast<uint64_t>(batch_sz);
+            global_prop_idx += static_cast<uint64_t>(batch_sz);
+            return 0u;
+        }
+
         // Resolve accepted proposals in their original counter order.
         std::vector<DevicePose> batch_accepted;
+        const bool use_batch_grid = (grid.use_grid != 0) && (batch_cands.size() >= 64u);
+        std::vector<int32_t> batch_head;
+        std::vector<int32_t> batch_next;
+        if (use_batch_grid) {
+            batch_head.assign(static_cast<size_t>(grid.nc) * static_cast<size_t>(grid.nc), -1);
+            batch_next.reserve(std::min<size_t>(batch_cands.size(), 1024u));
+        }
+        auto batch_cell_xy = [&](double x, double y, int32_t& ix, int32_t& iy) noexcept {
+            ix = static_cast<int32_t>(x * grid.inv_cell);
+            iy = static_cast<int32_t>(y * grid.inv_cell);
+            if (ix < 0) ix = 0; else if (ix >= grid.nc) ix = grid.nc - 1;
+            if (iy < 0) iy = 0; else if (iy >= grid.nc) iy = grid.nc - 1;
+        };
         uint32_t processed = 0u;
         auto survivor = batch_cands.cbegin();
         for (uint32_t k = 0; k < batch_sz; ++k) {
@@ -249,14 +370,42 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
 
             // Check against earlier accepted survivors in THIS SAME batch (strictly ascending k!)
             bool conflict = false;
-            for (const auto& prev : batch_accepted) {
-                if (exact_host_pair_overlap(c.pose, prev)) {
-                    conflict = true;
-                    break;
+            int32_t cix = 0, ciy = 0;
+            if (use_batch_grid) {
+                batch_cell_xy(c.pose.x, c.pose.y, cix, ciy);
+                for (int32_t dyc = -1; dyc <= 1 && !conflict; ++dyc) {
+                    int32_t ny = ciy + dyc;
+                    if (ny < 0) ny += grid.nc;
+                    else if (ny >= grid.nc) ny -= grid.nc;
+                    const int32_t row = ny * grid.nc;
+                    for (int32_t dxc = -1; dxc <= 1 && !conflict; ++dxc) {
+                        int32_t nx = cix + dxc;
+                        if (nx < 0) nx += grid.nc;
+                        else if (nx >= grid.nc) nx -= grid.nc;
+                        for (int32_t bi = batch_head[static_cast<size_t>(row + nx)]; bi >= 0; bi = batch_next[static_cast<size_t>(bi)]) {
+                            if (exact_host_pair_overlap(c.pose, batch_accepted[static_cast<size_t>(bi)])) {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else {
+                for (const auto& prev : batch_accepted) {
+                    if (exact_host_pair_overlap(c.pose, prev)) {
+                        conflict = true;
+                        break;
+                    }
                 }
             }
             if (conflict) continue;
 
+            if (use_batch_grid) {
+                const int32_t cell = ciy * grid.nc + cix;
+                const int32_t idx = static_cast<int32_t>(batch_accepted.size());
+                batch_next.push_back(batch_head[static_cast<size_t>(cell)]);
+                batch_head[static_cast<size_t>(cell)] = idx;
+            }
             batch_accepted.push_back(c.pose);
             placed.push_back(c.pose);
             insert_taus.push_back(tau_phys);
@@ -320,21 +469,29 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
         const uint32_t nt_tot = static_cast<uint32_t>(n_charts) * nt_per_chart;
 
         std::vector<DyadicVoxel> active;
-        active.reserve(65536);
+        uint32_t active_n = 0u;
 
         const double column_cutoff = init_column_cutoff(sh, L, lx, strict_iv_mode);
 #if defined(__CUDACC__)
-        if (cfg.use_gpu) {
+        if (gpu_resident) {
+            kernel_ms_accum += ws.init_grid_resident(ws.grid_view(grid, placed), nx0, ny0, nt_tot,
+                lx, ly, lt, column_cutoff, active_n);
+        } else if (cfg.use_gpu) {
+            active.reserve(65536);
             kernel_ms_accum += ws.init_grid(ws.grid_view(grid, placed), nx0, ny0, nt_tot,
                 lx, ly, lt, strict_iv_mode, column_cutoff, active, cert_leaves);
+            active_n = static_cast<uint32_t>(active.size());
         } else
 #endif
         {
+            active.reserve(65536);
             init_grid_host(sh, grid.view(placed), nx0, ny0, nt_tot, lx, ly, lt,
                            strict_iv_mode, column_cutoff, active, cert_leaves, &pool);
+            active_n = static_cast<uint32_t>(active.size());
         }
 
-        uint64_t peak_vox = active.size();
+        uint64_t peak_vox = active_n;
+        uint64_t active_gen = 1ULL;
         const uint64_t vox_prop_start = gross_proposals;
         int level = 0;
         bool aborted = false;
@@ -377,11 +534,11 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
 
         // Keep input order when pruning: voxel indices drive subsequent counter-based sampling.
         auto prune_tier_a = [&](std::vector<DyadicVoxel>& cells, uint8_t xbits, uint8_t ybits,
-                                uint8_t tbits, int32_t min_pid) {
+                                uint8_t tbits, int32_t min_pid, uint64_t gen = 0ULL) {
 #if defined(__CUDACC__)
             if (cfg.use_gpu && cells.size() >= 512) {
                 kernel_ms_accum += ws.prune<false>(ws.grid_view(grid, placed), cells, xbits, ybits,
-                    tbits, cfg.strict_cert, min_pid, killed_flags, tmp_leaves);
+                    tbits, cfg.strict_cert, min_pid, killed_flags, tmp_leaves, gen);
                 size_t kept = 0;
                 for (size_t i = 0; i < cells.size(); ++i) {
                     if (!killed_flags[i]) cells[kept++] = cells[i];
@@ -391,6 +548,7 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
                 return;
             }
 #endif
+            (void)gen;
             const auto gv = grid.view(placed);
             const size_t n_cells = cells.size();
             if (pool.size() <= 1 || n_cells < 128) {
@@ -442,15 +600,18 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             cells.resize(kept);
         };
 
-        while (!active.empty()) {
+        while (active_n > 0u) {
             // Sort active voxels by 3D Morton Z-order key (with exact tiebreak) for L2 cache locality!
-            if (active.size() > 64) {
-                std::sort(active.begin(), active.end(), [](const DyadicVoxel& a, const DyadicVoxel& b) {
-                    const uint64_t ma = morton3d(a.ix, a.iy, a.it);
-                    const uint64_t mb = morton3d(b.ix, b.iy, b.it);
-                    if (ma != mb) return ma < mb;
-                    return std::tie(a.ix, a.iy, a.it) < std::tie(b.ix, b.iy, b.it);
-                });
+            if (active_n > 64u) {
+#if defined(__CUDACC__)
+                if (gpu_resident) {
+                    kernel_ms_accum += ws.morton_sort_resident(active_n, lx, ly, lt);
+                } else
+#endif
+                {
+                    sort_voxels_morton_host(active, lx, ly, lt, n_charts > 1);
+                    ++active_gen;
+                }
             }
 
             // ----------------------------------------------------------------
@@ -465,121 +626,216 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
                                    : (sh.theta_period * std::ldexp(1.0, -static_cast<int>(lt))));
 
             uint64_t streak = 0ULL;
-            uint64_t max_streak = phase_a_max_streak(active.size(), level, in_narrow_rescue);
+            uint64_t max_streak = phase_a_max_streak(active_n, level, in_narrow_rescue);
 
-            while (!active.empty() && streak < max_streak) {
-                const double env_vol = static_cast<double>(active.size()) * vox_dx * vox_dy * vox_dt_env;
+            while (active_n > 0u && streak < max_streak) {
+                const double env_vol = static_cast<double>(active_n) * vox_dx * vox_dy * vox_dt_env;
                 const double rate_env = env_vol / domain_theta_measure;
                 const uint32_t bsz = std::max<uint32_t>(
                     512u,
                     std::min<uint32_t>(cfg.phase_a_batch_size, static_cast<uint32_t>(max_streak - streak + 511ULL)));
                 const uint32_t n_acc = run_proposal_batch(
-                    active.data(), static_cast<uint32_t>(active.size()),
-                    lx, ly, lt, bsz, rate_env, -1.0, nullptr);
+                    gpu_resident ? nullptr : active.data(), active_n,
+                    lx, ly, lt, bsz, rate_env, -1.0, nullptr, active_gen, gpu_resident);
                 if (n_acc > 0u) {
                     streak = 0ULL;
                     // Immediately prune voxels killed by newly inserted particles
                     const int32_t new_min_pid = static_cast<int32_t>(placed.size()) - static_cast<int32_t>(n_acc);
-                    prune_tier_a(active, lx, ly, lt, new_min_pid);
+#if defined(__CUDACC__)
+                    if (gpu_resident) {
+                        kernel_ms_accum += ws.prune_tier_a_inc_resident(
+                            ws.grid_view(grid, placed), active_n, lx, ly, lt, new_min_pid);
+                    } else
+#endif
+                    {
+                        const size_t before_prune = active.size();
+                        prune_tier_a(active, lx, ly, lt, new_min_pid, active_gen);
+                        if (active.size() != before_prune) ++active_gen;
+                        active_n = static_cast<uint32_t>(active.size());
+                    }
 
-                    max_streak = phase_a_max_streak(active.size(), level, in_narrow_rescue);
+                    max_streak = phase_a_max_streak(active_n, level, in_narrow_rescue);
                 } else {
                     streak += bsz;
                 }
             }
-            if (active.empty()) break;
+            if (active_n == 0u) break;
 
             // ----------------------------------------------------------------
             // Tier B: Multi-Body Affine Farkas + 4-Corner Convexity + Private DFS
             // ----------------------------------------------------------------
             const bool run_tier_b = (sh.n_prims > 4)
-                ? ((level >= 10 && active.size() <= 8192) || active.size() <= 1024 || level >= 14)
-                : ((level >= 6) || (active.size() <= 2048) || (active.size() >= 32768));
+                ? ((level >= 10 && active_n <= 8192u) || active_n <= 1024u || level >= 14)
+                : ((level >= 6) || (active_n <= 2048u) || (active_n >= 32768u));
             if (run_tier_b) {
                 const CsrGridView gv = grid.view(placed);
-                const size_t na = active.size();
-                killed_flags.assign(na, 0u);
-                if (cfg.strict_cert) tmp_leaves.resize(na);
+                if (cfg.strict_cert) {
+                    const size_t na = active.size();
+                    killed_flags.assign(na, 0u);
+                    tmp_leaves.resize(na);
 
 #if defined(__CUDACC__)
-                if (cfg.use_gpu && na >= 256) {
-                    kernel_ms_accum += ws.prune<true>(ws.grid_view(grid, placed), active, lx, ly, lt,
-                                                 cfg.strict_cert, 0, killed_flags, tmp_leaves);
-                } else
+                    if (cfg.use_gpu && na >= 256) {
+                        kernel_ms_accum += ws.prune<true>(ws.grid_view(grid, placed), active, lx, ly, lt,
+                                                     true, 0, killed_flags, tmp_leaves, active_gen, false);
+                    } else
 #endif
-                {
-                    pool.parallel_chunks(na, 32, [&](size_t /*cid*/, size_t b, size_t e) {
-                        rsa_iv::FpuRoundUpGuard guard;
-                        for (size_t i = b; i < e; ++i) {
-                            CertLeaf lf{};
-                            bool dead = tier_b_four_corner_kill_iv(sh, gv, active[i], lx, ly, lt, half_angle_mode, lf);
-                            if (!dead) {
-                                dead = tier_b_farkas_kill_iv(sh, gv, active[i], lx, ly, lt, half_angle_mode, lf);
+                    {
+                        pool.parallel_chunks(na, 32, [&](size_t /*cid*/, size_t b, size_t e) {
+                            rsa_iv::FpuRoundUpGuard guard;
+                            for (size_t i = b; i < e; ++i) {
+                                CertLeaf lf{};
+                                bool dead = tier_b_four_corner_kill_iv(sh, gv, active[i], lx, ly, lt, true, lf);
+                                if (!dead) {
+                                    dead = tier_b_farkas_kill_iv(sh, gv, active[i], lx, ly, lt, true, lf);
+                                }
+                                if (dead) {
+                                    killed_flags[i] = 1u;
+                                    tmp_leaves[i] = lf;
+                                }
                             }
-                            if (dead) {
-                                killed_flags[i] = 1u;
-                                if (cfg.strict_cert) tmp_leaves[i] = lf;
-                            }
+                        });
+                    }
+
+                    size_t kept = 0;
+                    for (size_t i = 0; i < na; ++i) {
+                        if (killed_flags[i]) {
+                            cert_leaves.push_back(tmp_leaves[i]);
+                        } else {
+                            active[kept++] = active[i];
                         }
-                    });
-                }
-
-
-                size_t kept = 0;
-                for (size_t i = 0; i < na; ++i) {
-                    if (killed_flags[i]) {
-                        if (cfg.strict_cert) cert_leaves.push_back(tmp_leaves[i]);
-                    } else {
-                        active[kept++] = active[i];
+                    }
+                    if (kept != na) ++active_gen;
+                    active.resize(kept);
+                    active_n = static_cast<uint32_t>(kept);
+                    if (active_n == 0u) break;
+                } else {
+                    // Combine both FP64 tests before discarding a cell.
+#if defined(__CUDACC__)
+                    if (gpu_resident) {
+                        kernel_ms_accum += ws.prune_tier_b_4c_farkas_resident(
+                            ws.grid_view(grid, placed), active_n, lx, ly, lt);
+                        if (active_n == 0u) break;
+                    } else
+#endif
+                    {
+                        const size_t na = active.size();
+                        killed_flags.assign(na, 0u);
+                        pool.parallel_chunks(na, 32, [&](size_t /*cid*/, size_t b, size_t e) {
+                            for (size_t i = b; i < e; ++i) {
+                                if (tier_b_four_corner_kill_fp64(sh, gv, active[i], lx, ly, lt) ||
+                                    tier_b_farkas_kill_fp64(sh, gv, active[i], lx, ly, lt)) {
+                                    killed_flags[i] = 1u;
+                                }
+                            }
+                        });
+                        size_t kept = 0;
+                        for (size_t i = 0; i < na; ++i) {
+                            if (!killed_flags[i]) active[kept++] = active[i];
+                        }
+                        if (kept != na) ++active_gen;
+                        active.resize(kept);
+                        active_n = static_cast<uint32_t>(kept);
+                        if (active_n == 0u) break;
                     }
                 }
-                active.resize(kept);
-                if (active.empty()) break;
 
                 // Adaptive bounded private DFS on persistent sheets (deterministic parallel,
-                // thread-count independent leaf order, lifts rigid 4096/budget=31 ceilings!)
+                // unified FP64 DFS on both CPU and GPU so active trajectories match 1:1).
                 const int dfs_min_level = (sh.n_prims > 4) ? 9 : 8;
-                if (level >= dfs_min_level && active.size() <= 32768) {
+                if (level >= dfs_min_level && active_n <= 32768u) {
                     int dfs_budget = 15;
                     int dfs_max_depth = 4;
-                    if (active.size() <= 64) {
+                    if (active_n <= 64u) {
                         dfs_budget = 255;
                         dfs_max_depth = 12;
-                    } else if (active.size() <= 512) {
+                    } else if (active_n <= 512u) {
                         dfs_budget = 127;
                         dfs_max_depth = 10;
-                    } else if (active.size() <= 4096) {
+                    } else if (active_n <= 4096u) {
                         dfs_budget = 63;
                         dfs_max_depth = 8;
                     }
-                    const size_t n_dfs = active.size();
-                    std::vector<uint8_t> dfs_killed(n_dfs, 0u);
-                    std::vector<std::vector<CertLeaf>> dfs_out(cfg.strict_cert ? n_dfs : 0);
-                    pool.parallel_chunks(n_dfs, 8, [&](size_t /*cid*/, size_t b, size_t e) {
-                        rsa_iv::FpuRoundUpGuard guard;
-                        std::vector<CertLeaf> local_sub;
-                        for (size_t i = b; i < e; ++i) {
-                            local_sub.clear();
-                            int budget = dfs_budget;
-                            if (private_dfs_prove_voxel(sh, gv, active[i], lx, ly, lt, half_angle_mode,
-                                                        budget, 0, dfs_max_depth, local_sub, true)) {
-                                dfs_killed[i] = 1u;
-                                if (cfg.strict_cert) dfs_out[i] = std::move(local_sub);
+                    if (!cfg.strict_cert && active_n >= 32u) {
+#if defined(__CUDACC__)
+                        if (gpu_resident) {
+                            kernel_ms_accum += ws.prune_tier_b_dfs_resident(
+                                ws.grid_view(grid, placed), active_n, lx, ly, lt,
+                                dfs_budget, dfs_max_depth);
+                            if (active_n == 0u) break;
+                        } else
+#endif
+                        {
+                            const size_t n_dfs_fp = active.size();
+                            killed_flags.assign(n_dfs_fp, 0u);
+                            pool.parallel_chunks(n_dfs_fp, 8, [&](size_t /*cid*/, size_t b, size_t e) {
+                                for (size_t i = b; i < e; ++i) {
+                                    if (private_dfs_prove_voxel_fp64(sh, gv, active[i], lx, ly, lt,
+                                                                     dfs_budget, dfs_max_depth, true)) {
+                                        killed_flags[i] = 1u;
+                                    }
+                                }
+                            });
+                            size_t kept_fp = 0;
+                            for (size_t i = 0; i < n_dfs_fp; ++i) {
+                                if (!killed_flags[i]) active[kept_fp++] = active[i];
                             }
-                        }
-                    });
-                    size_t kept2 = 0;
-                    for (size_t i = 0; i < n_dfs; ++i) {
-                        if (dfs_killed[i]) {
-                            if (cfg.strict_cert) {
-                                cert_leaves.insert(cert_leaves.end(), dfs_out[i].begin(), dfs_out[i].end());
-                            }
-                        } else {
-                            active[kept2++] = active[i];
+                            if (kept_fp != n_dfs_fp) ++active_gen;
+                            active.resize(kept_fp);
+                            active_n = static_cast<uint32_t>(kept_fp);
+                            if (active_n == 0u) break;
                         }
                     }
-                    active.resize(kept2);
-                    if (active.empty()) break;
+                    const bool run_host_dfs = cfg.strict_cert || active_n <= 64u;
+                    if (run_host_dfs && active_n > 0u) {
+#if defined(__CUDACC__)
+                        if (gpu_resident) ws.download_active(active, active_n);
+#endif
+                        const size_t n_dfs = active.size();
+                        std::vector<uint8_t> dfs_killed(n_dfs, 0u);
+                        std::vector<std::vector<CertLeaf>> dfs_out(cfg.strict_cert ? n_dfs : 0);
+                        pool.parallel_chunks(n_dfs, 8, [&](size_t /*cid*/, size_t b, size_t e) {
+                            std::vector<CertLeaf> local_sub;
+                            auto run_range = [&]() {
+                                for (size_t i = b; i < e; ++i) {
+                                    local_sub.clear();
+                                    int budget = dfs_budget;
+                                    if (private_dfs_prove_voxel(sh, gv, active[i], lx, ly, lt, half_angle_mode,
+                                                                budget, 0, dfs_max_depth, local_sub, true)) {
+                                        dfs_killed[i] = 1u;
+                                        if (cfg.strict_cert) dfs_out[i] = std::move(local_sub);
+                                    }
+                                }
+                            };
+                            if (half_angle_mode) {
+                                rsa_iv::FpuRoundUpGuard guard;
+                                run_range();
+                            } else {
+                                // Non-strict Farkas checks scope FE_UPWARD internally in refinement.cuh;
+                                // FP64 Tier A and 4-corner checks run in FE_TONEAREST matching GPU.
+                                run_range();
+                            }
+                        });
+                        size_t kept2 = 0;
+                        for (size_t i = 0; i < n_dfs; ++i) {
+                            if (dfs_killed[i]) {
+                                if (cfg.strict_cert) {
+                                    cert_leaves.insert(cert_leaves.end(), dfs_out[i].begin(), dfs_out[i].end());
+                                }
+                            } else {
+                                active[kept2++] = active[i];
+                            }
+                        }
+                        if (kept2 != n_dfs) ++active_gen;
+                        active.resize(kept2);
+                        active_n = static_cast<uint32_t>(kept2);
+#if defined(__CUDACC__)
+                        if (gpu_resident && active_n > 0u && kept2 != n_dfs) {
+                            ws.upload_active_resident(active);
+                        }
+#endif
+                        if (active_n == 0u) break;
+                    }
                 }
             }
 
@@ -590,8 +846,8 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             bool deep_hit = !can_split_further;
             if (!deep_hit && level >= cfg.max_voxel_levels) {
                 if (cfg.narrow_pocket_rescue &&
-                    ((!in_narrow_rescue && active.size() <= 64) ||
-                     (in_narrow_rescue && active.size() <= 128 && res.narrow_rescue_rounds < 48ULL))) {
+                    ((!in_narrow_rescue && active_n <= 64u) ||
+                     (in_narrow_rescue && active_n <= 128u && res.narrow_rescue_rounds < 48ULL))) {
                     in_narrow_rescue = true;
                     ++res.narrow_rescue_rounds;
                 } else {
@@ -622,8 +878,12 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
                         }
                     }
                     active.swap(still_alive);
-                    if (active.empty()) break;
+                    active_n = static_cast<uint32_t>(active.size());
+                    if (active_n == 0u) break;
                 }
+#if defined(__CUDACC__)
+                if (gpu_resident) ws.download_active(active, active_n);
+#endif
                 // Diagnostic hits do not change the incomplete verdict.
                 run_residual_diagnostics(active, lx, ly, lt);
                 aborted = true;
@@ -650,6 +910,9 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             if (red_y > best_red) { best_red = red_y; axis = 1; }
             if (red_t > best_red) { best_red = red_t; axis = 2; }
             if (axis < 0) {
+#if defined(__CUDACC__)
+                if (gpu_resident) ws.download_active(active, active_n);
+#endif
                 run_residual_diagnostics(active, lx, ly, lt);
                 aborted = true;
                 break;
@@ -659,37 +922,49 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             const uint8_t nly = (axis == 1) ? static_cast<uint8_t>(ly + 1u) : ly;
             const uint8_t nlt = (axis == 2) ? static_cast<uint8_t>(lt + 1u) : lt;
 
-            // Expand into 2x children and prune via Tier A (GPU kernel when CUDA, host Iv otherwise!)
-            next_active.clear();
-            const size_t n_children = active.size() * 2;
+            // The device can split resident voxels and prune the children in one pass.
+            const size_t n_children = static_cast<size_t>(active_n) * 2u;
             if (n_children > cfg.max_active_voxels) {
+#if defined(__CUDACC__)
+                if (gpu_resident) ws.download_active(active, active_n);
+#endif
                 run_residual_diagnostics(active, lx, ly, lt);
                 aborted = true;
                 break;
             }
-            next_active.reserve(n_children);
-            for (const auto& pv : active) {
-                DyadicVoxel c0 = pv, c1 = pv;
-                if (axis == 0) { c0.ix = (pv.ix << 1); c1.ix = c0.ix | 1u; }
-                else if (axis == 1) { c0.iy = (pv.iy << 1); c1.iy = c0.iy | 1u; }
-                else { c0.it = (pv.it << 1); c1.it = c0.it | 1u; }
-                next_active.push_back(c0);
-                next_active.push_back(c1);
+#if defined(__CUDACC__)
+            if (gpu_resident) {
+                kernel_ms_accum += ws.subdiv_and_prune_resident(
+                    ws.grid_view(grid, placed), active_n, nlx, nly, nlt, axis);
+            } else
+#endif
+            {
+                next_active.clear();
+                next_active.reserve(n_children);
+                for (const auto& pv : active) {
+                    DyadicVoxel c0 = pv, c1 = pv;
+                    if (axis == 0) { c0.ix = (pv.ix << 1); c1.ix = c0.ix | 1u; }
+                    else if (axis == 1) { c0.iy = (pv.iy << 1); c1.iy = c0.iy | 1u; }
+                    else { c0.it = (pv.it << 1); c1.it = c0.it | 1u; }
+                    next_active.push_back(c0);
+                    next_active.push_back(c1);
+                }
+                prune_tier_a(next_active, nlx, nly, nlt, 0, 0ULL);
+                active.swap(next_active);
+                ++active_gen;
+                active_n = static_cast<uint32_t>(active.size());
             }
-
-            prune_tier_a(next_active, nlx, nly, nlt, 0);
-            active.swap(next_active);
             lx = nlx; ly = nly; lt = nlt;
             ++level;
-            if (active.size() > peak_vox) peak_vox = active.size();
+            if (active_n > peak_vox) peak_vox = active_n;
             (void)n_at_level_start;
         }
 
         res.voxel_proposals = gross_proposals - vox_prop_start;
-        res.surviving_voxels = active.size();
+        res.surviving_voxels = active_n;
         res.peak_voxels = peak_vox;
         res.final_level = level;
-        strict_complete = (!aborted && active.empty());
+        strict_complete = (!aborted && active_n == 0u);
     }
 
     // ------------------------------------------------------------------------
@@ -760,15 +1035,10 @@ inline VoxelRunResult run_voxel_strict_rsa_impl(const Shape2D& sh, const VoxelRu
             }
         }
     } else {
-        pool.parallel_chunks(n_pl, 16, [&](size_t /*cid*/, size_t i0, size_t i1) {
-            int local_ov = 0;
-            for (size_t i = i0; i < i1; ++i) {
-                for (size_t j = i + 1; j < n_pl; ++j) {
-                    if (exact_host_pair_overlap(placed[i], placed[j])) ++local_ov;
-                }
-            }
-            if (local_ov > 0) ov_atom.fetch_add(local_ov, std::memory_order_relaxed);
-        });
+        ov_atom.store(
+            audit_overlaps_fp64_independent(sh, L, grid.use_grid != 0, placed, pool, exact_host_pair_overlap),
+            std::memory_order_relaxed
+        );
     }
     const int ov = ov_atom.load(std::memory_order_relaxed);
     res.overlap_pairs = ov;

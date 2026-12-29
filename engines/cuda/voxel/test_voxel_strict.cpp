@@ -29,9 +29,12 @@
 #define __device__
 #define __global__
 #define __constant__
+#define __shared__
 #define __forceinline__ inline
 #define __noinline__ __attribute__((noinline))
 #define __launch_bounds__(...)
+
+inline void __syncthreads() noexcept {}
 
 struct MockDim3 { uint32_t x, y, z; };
 static thread_local MockDim3 blockIdx{0, 0, 0};
@@ -1139,6 +1142,145 @@ void test_5_parallel_solver() {
     std::filesystem::remove_all(dir, ec);
 }
 
+// ============================================================================
+// TEST 6: Lockstep Wave-Batch Parity, Host Radix Morton Sort & X-Sweep Audit
+// ============================================================================
+void test_6_wave_batch_and_audit() {
+    std::cout << "\n=== [TEST 6] Wave-Batch Bit-Exact Parity, Radix Morton Sort & X-Sweep Audit ===\n";
+
+    // 6A. Host 8-bit LSD radix Morton sort vs std::sort (single-chart and 2-chart)
+    for (bool two_chart : {false, true}) {
+        std::vector<rsa_voxel::DyadicVoxel> v(1024);
+        for (uint32_t i = 0; i < 1024u; ++i) {
+            v[i] = {(i * 37u) & 1023u, (i * 91u) & 1023u,
+                    two_chart ? ((i * 13u) & 2047u) : ((i * 13u) & 1023u)};
+        }
+        auto ref = v;
+        std::sort(ref.begin(), ref.end(), [](const auto& a, const auto& b) {
+            const uint64_t ma = rsa_voxel::morton3d(a.ix, a.iy, a.it);
+            const uint64_t mb = rsa_voxel::morton3d(b.ix, b.iy, b.it);
+            if (ma != mb) return ma < mb;
+            return std::tie(a.ix, a.iy, a.it) < std::tie(b.ix, b.iy, b.it);
+        });
+        rsa_voxel::sort_voxels_morton_host(v, 10u, 10u, 10u, two_chart);
+        CHECK(std::memcmp(v.data(), ref.data(), v.size() * sizeof(rsa_voxel::DyadicVoxel)) == 0,
+              two_chart ? "radix Morton sort exact (2-chart)" : "radix Morton sort exact (1-chart)");
+    }
+
+    // 6B. Single-box == WaveBatchRunner (B=4) bit-exact poses, gross_proposals, and tau_last
+    for (const auto& [name, sh, L] : std::vector<std::tuple<std::string, rsa_voxel::Shape2D, double>>{
+        {"disk", rsa_voxel::make_disk(), 16.0},
+        {"vc8", rsa_voxel::make_vc8_apex_ogive_c28_s58(), 12.0},
+        {"unit_square", rsa_voxel::make_unit_square(), 12.0},
+    }) {
+        constexpr uint32_t n_seeds = 4u;
+        constexpr uint64_t seed_base = 8800ULL;
+        std::vector<rsa_voxel::VoxelRunResult> single(n_seeds);
+        rsa_voxel::VoxelRunConfig cfg;
+        cfg.L = L;
+        cfg.tau_prefill = 32.0;
+        cfg.voxel_finish = true;
+        cfg.strict_cert = false;
+        cfg.dump_poses = true;
+        cfg.host_threads = 2;
+        for (uint32_t i = 0; i < n_seeds; ++i) {
+            cfg.seed = seed_base + i;
+            single[i] = rsa_voxel::run_voxel_strict_rsa(sh, cfg);
+        }
+        std::map<uint64_t, rsa_voxel::VoxelRunResult> wave;
+        rsa_voxel::WaveBatchRunner runner;
+        uint32_t cur = 0u;
+        runner.run_stream(
+            sh, cfg, 4u,
+            [&](uint64_t& out_seed, uint64_t& out_tag) -> bool {
+                if (cur >= n_seeds) return false;
+                out_seed = seed_base + cur;
+                out_tag = cur++;
+                return true;
+            },
+            [&](uint64_t tag, rsa_voxel::VoxelRunResult&& r) {
+                wave.emplace(tag, std::move(r));
+            }
+        );
+        CHECK(wave.size() == n_seeds, name + " wave returned all seeds");
+        for (uint32_t i = 0; i < n_seeds; ++i) {
+            const auto& a = single[i];
+            const auto& b = wave.at(i);
+            CHECK(a.endpoint_status == "voxel_eliminated_fp64" && b.endpoint_status == "voxel_eliminated_fp64",
+                  name + " wave saturated");
+            CHECK(a.final_accepted == b.final_accepted && a.gross_proposals == b.gross_proposals &&
+                  a.tau_last == b.tau_last && a.tau_milestones == b.tau_milestones &&
+                  a.poses.size() == b.poses.size() &&
+                  std::memcmp(a.poses.data(), b.poses.data(), a.poses.size() * sizeof(rsa_voxel::CertPose)) == 0,
+                  name + " single == wave bit-exact poses, gross_proposals & tau");
+        }
+    }
+
+    // 6C. Independent X-sweep Stage-3 audit catches periodic boundary wrap overlaps identically to brute force
+    {
+        const auto sq = rsa_voxel::make_unit_square();
+        const double L = 20.0;
+        rsa_voxel::VoxelRunConfig cfg;
+        cfg.L = L; cfg.seed = 4242ULL; cfg.tau_prefill = 32.0; cfg.dump_poses = true;
+        const auto r = rsa_voxel::run_voxel_strict_rsa(sq, cfg);
+        std::vector<rsa_voxel::DevicePose> pl;
+        for (const auto& p : r.poses) pl.push_back({p.x, p.y, p.t, std::cos(p.t), std::sin(p.t), 1, 0});
+        pl.push_back({0.05, 10.0, 0.0, 1.0, 0.0, 1, 0});
+        pl.push_back({L - 0.05, 10.0, 0.0, 1.0, 0.0, 1, 0});
+        rsa_voxel::HostCsrGrid g;
+        g.init(L, sq.r_max);
+        auto pov = [&](const rsa_voxel::DevicePose& a, const rsa_voxel::DevicePose& b) -> bool {
+            const int8_t sx = (b.x - a.x > g.half_L) ? -1 : ((b.x - a.x < -g.half_L) ? +1 : 0);
+            const int8_t sy = (b.y - a.y > g.half_L) ? -1 : ((b.y - a.y < -g.half_L) ? +1 : 0);
+            const double dx = (b.x - a.x) + static_cast<double>(sx) * L;
+            const double dy = (b.y - a.y) + static_cast<double>(sy) * L;
+            if (dx * dx + dy * dy >= (2.0 * sq.r_max + 1e-6) * (2.0 * sq.r_max + 1e-6)) return false;
+            return rsa_voxel::shape_overlap_tri_fp64(sq, dx, dy, a.t, a.ct, a.st, b.t, b.ct, b.st)
+                != rsa_voxel::TriBool::CertainFalse;
+        };
+        int bf = 0;
+        for (size_t i = 0; i < pl.size(); ++i)
+            for (size_t j = i + 1; j < pl.size(); ++j)
+                if (pov(pl[i], pl[j])) ++bf;
+        rsa_voxel::HostThreadPool pool(2);
+        const int sw = rsa_voxel::audit_overlaps_fp64_independent(sq, L, true, pl, pool, pov);
+        CHECK(bf >= 1 && sw == bf, "X-sweep matches brute force on periodic boundary overlap");
+    }
+
+    // 6D. CLI --wave-batch 4 matches --wave-batch 1 on disk L=12
+    {
+        const auto d = std::filesystem::temp_directory_path() / ("rsa_vox_t6_" + std::to_string(getpid()));
+        std::error_code ec2;
+        std::filesystem::remove_all(d, ec2);
+        std::filesystem::create_directories(d);
+        CHECK(run_cli({"./voxel_strict", "--shape", "disk", "--L", "12", "--seeds", "4", "--seed-base", "300",
+                       "--tau-prefill", "32", "--workers", "1", "--wave-batch", "1", "--no-fsync",
+                       "--out-dir", (d / "w1").string()}, d / "w1.log") == 0, "CLI wave-batch 1");
+        CHECK(run_cli({"./voxel_strict", "--shape", "disk", "--L", "12", "--seeds", "4", "--seed-base", "300",
+                       "--tau-prefill", "32", "--workers", "1", "--wave-batch", "4", "--no-fsync",
+                       "--out-dir", (d / "w4").string()}, d / "w4.log") == 0, "CLI wave-batch 4");
+        auto load_accepts = [](const std::filesystem::path& p) {
+            std::map<uint64_t, std::pair<uint64_t, uint64_t>> out;
+            for (const auto& e : std::filesystem::directory_iterator(p / "shards")) {
+                std::ifstream f(e.path());
+                std::string s((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+                uint64_t sd = 0, ac = 0, gp = 0;
+                rsa_devices::detail::extract_json_u64(s, "seed", sd);
+                rsa_devices::detail::extract_json_u64(s, "final_accepted", ac);
+                rsa_devices::detail::extract_json_u64(s, "gross_proposals", gp);
+                out[sd] = {ac, gp};
+            }
+            return out;
+        };
+        const auto m1 = load_accepts(d / "w1");
+        const auto m4 = load_accepts(d / "w4");
+        CHECK(m1.size() == 4u && m1 == m4, "CLI --wave-batch 1 == --wave-batch 4 exact shard parity");
+        std::filesystem::remove_all(d, ec2);
+    }
+
+    std::cout << "  [OK] Wave-batch bit-exact parity, radix Morton sort, X-sweep audit & CLI --wave-batch PASSED\n";
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1152,6 +1294,7 @@ int main(int argc, char** argv) {
     test_3_strict_cert_and_cold_verify();
     test_4_determinism_and_observables();
     test_5_parallel_solver();
+    test_6_wave_batch_and_audit();
 
     std::cout << "\n============================================================================\n";
     if (g_failures == 0) {

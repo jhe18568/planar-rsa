@@ -779,6 +779,129 @@ void test_path_collision_rejection_and_safe_tmp_cleanup() {
     std::printf("[PASS] test_path_collision_rejection_and_safe_tmp_cleanup\n");
 }
 
+void test_ephemeral_no_fsync_mode_preserves_receipts_and_resume() {
+    TempDirGuard tmp("nofsync");
+    rsa_devices::RuntimeConfig cfg;
+    cfg.out_dir = tmp.path;
+    cfg.num_gpus = 2;
+    cfg.streams_per_gpu = 2;
+    cfg.durable_fsync = false;
+
+    std::vector<rsa_devices::ShardTask> tasks;
+    for (int i = 0; i < 8; ++i) {
+        rsa_devices::ShardTask t;
+        t.shard_id = "nf_shard_" + std::to_string(i);
+        t.payload = "seed=" + std::to_string(i);
+        tasks.push_back(std::move(t));
+    }
+    {
+        rsa_devices::MultiGpuRuntime rt(cfg);
+        const auto s1 = rt.run(tasks, [](int, const rsa_devices::ShardTask& t, int) {
+            rsa_devices::ShardExecResult r;
+            r.outcome = rsa_devices::ShardOutcome::Success;
+            r.output_bytes = "payload:" + t.shard_id + "\n";
+            r.metrics.realizations_completed = 1;
+            return r;
+        });
+        EXPECT_EQ(s1.completed_shards, 8ULL);
+        EXPECT_EQ(s1.failed_shards, 0ULL);
+        EXPECT_TRUE(s1.progress_write_ok);
+    }
+    {
+        cfg.durable_fsync = true;
+        rsa_devices::MultiGpuRuntime rt(cfg);
+        const auto s2 = rt.run(tasks, [](int, const rsa_devices::ShardTask&, int) {
+            rsa_devices::ShardExecResult r;
+            r.outcome = rsa_devices::ShardOutcome::TransientError;
+            return r;
+        });
+        EXPECT_EQ(s2.completed_shards, 8ULL);
+        EXPECT_EQ(s2.skipped_resumed_shards, 8ULL);
+        EXPECT_EQ(s2.executed_this_run, 0ULL);
+    }
+    std::printf("[PASS] test_ephemeral_no_fsync_mode_preserves_receipts_and_resume\n");
+}
+
+void test_wave_slots_continuous_refill_resume_and_quarantine() {
+    TempDirGuard tmp("wave");
+    rsa_devices::RuntimeConfig cfg;
+    cfg.out_dir = tmp.path;
+    cfg.num_gpus = 3;
+    cfg.streams_per_gpu = 1;
+    cfg.pin_cpu = false;
+    cfg.durable_fsync = false;
+    cfg.hw_error_quarantine_threshold = 1;
+
+    std::vector<rsa_devices::ShardTask> tasks;
+    for (int i = 0; i < 32; ++i) {
+        rsa_devices::ShardTask t;
+        t.shard_id = "wave_" + std::to_string(i);
+        t.payload = "seed=" + std::to_string(100 + i);
+        tasks.push_back(std::move(t));
+    }
+
+    // Run 1: GPU 1 injects a hardware error mid-wave with 4 items in-flight; all 4 must be
+    // losslessly requeued and completed by GPUs 0 & 2 with zero lost or duplicated shards.
+    {
+        rsa_devices::MultiGpuRuntime rt(cfg);
+        const auto s1 = rt.run_waves_on_slots(tasks, [](int gid, int /*slot*/, rsa_devices::MultiGpuRuntime::SlotWaveContext& ctx) {
+            while (ctx.gpu_online()) {
+                std::vector<rsa_devices::MultiGpuRuntime::PendingShard> wave;
+                while (wave.size() < 4u) {
+                    rsa_devices::MultiGpuRuntime::PendingShard item{};
+                    if (!ctx.try_claim(item)) break;
+                    wave.push_back(std::move(item));
+                }
+                if (wave.empty()) {
+                    if (ctx.all_work_done()) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+                for (auto& item : wave) {
+                    rsa_devices::ShardExecResult r;
+                    if (gid == 1) {
+                        r.outcome = rsa_devices::ShardOutcome::GpuHardwareError;
+                        r.error_message = "simulated wave GPU 1 hw fault";
+                    } else {
+                        r.outcome = rsa_devices::ShardOutcome::Success;
+                        r.output_bytes = "wave_ok:" + item.task.shard_id + ":g" + std::to_string(gid) + "\n";
+                        r.metrics.realizations_completed = 1;
+                        r.metrics.gross_proposals = 1000;
+                        r.metrics.accepted_moves = 50;
+                    }
+                    ctx.commit(std::move(item), std::move(r), 1.0);
+                }
+            }
+        });
+        EXPECT_EQ(s1.completed_shards, 32ULL);
+        EXPECT_EQ(s1.failed_shards, 0ULL);
+        EXPECT_TRUE(s1.gpus[0].active && !s1.gpus[1].active && s1.gpus[2].active);
+        EXPECT_EQ(s1.gpus[1].total_completed, 0);
+        EXPECT_EQ(s1.gross_proposals, 32000ULL);
+        EXPECT_EQ(s1.accepted_moves, 1600ULL);
+    }
+
+    // Run 2: Full resume skips all 32 wave-committed shards.
+    {
+        rsa_devices::MultiGpuRuntime rt(cfg);
+        std::atomic<int> executed{0};
+        const auto s2 = rt.run_waves_on_slots(tasks, [&](int, int, rsa_devices::MultiGpuRuntime::SlotWaveContext& ctx) {
+            rsa_devices::MultiGpuRuntime::PendingShard item{};
+            while (ctx.try_claim(item)) {
+                executed.fetch_add(1);
+                rsa_devices::ShardExecResult r;
+                r.outcome = rsa_devices::ShardOutcome::TransientError;
+                ctx.commit(std::move(item), std::move(r), 1.0);
+            }
+        });
+        EXPECT_EQ(s2.completed_shards, 32ULL);
+        EXPECT_EQ(s2.skipped_resumed_shards, 32ULL);
+        EXPECT_EQ(executed.load(), 0);
+    }
+
+    std::printf("[PASS] test_wave_slots_continuous_refill_resume_and_quarantine\n");
+}
+
 }  // namespace
 
 int main() {
@@ -792,6 +915,8 @@ int main() {
     test_cert_soundness_gate_unresolved_and_unverified();
     test_cuda_completion_classification();
     test_path_collision_rejection_and_safe_tmp_cleanup();
+    test_ephemeral_no_fsync_mode_preserves_receipts_and_resume();
+    test_wave_slots_continuous_refill_resume_and_quarantine();
 
     if (g_failures == 0) {
         std::printf("ALL C++20 MULTI-GPU TESTS PASSED!\n");

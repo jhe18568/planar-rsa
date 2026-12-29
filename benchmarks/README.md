@@ -29,7 +29,7 @@ Use `--quick` for a small smoke test. For the same CPU placement as the two repo
 
 ## Standard complete boxes
 
-Each particle has unit area. Each batch starts with empty boxes and uses consecutive seeds beginning at 1200. The geometries are the unit-area disk, the [concave arrow](../geometry/arrow.json) and the [VC8 arc spline](../geometry/vc8.json). Times are medians of three separate runs of each batch. The wall time includes process startup, input, simulation, overlap checks and output. Builds and the Python driver are outside the timer.
+Each particle has unit area. Each batch starts with empty boxes and uses consecutive seeds beginning at 1200. The geometries are the unit-area disk, the [concave arrow](../geometry/arrow.json) and the [VC8 arc spline](../geometry/vc8.json). CPU times are medians of three runs and GPU times are medians of two runs. The wall time includes process startup, input, simulation, overlap checks and output. Builds and the Python driver are outside the timer.
 
 All runs in the standard CPU and CUDA tables require zero overlapping pairs, zero remaining cells and an endpoint of `voxel_eliminated_fp64`. The separate `--strict-cert` tests check finite-box saturation certificates. Worker and device comparisons require identical accepted counts for each seed within a backend. The CPU and CUDA implementations can use different proposal sequences.
 
@@ -52,23 +52,25 @@ Coverage is the fraction of a finite periodic box occupied by particles. The sta
 
 ### Tesla V100-SXM2, 32 GB per device
 
-One Xeon Platinum 8163 host ran both configurations with one stream and four host threads per device. Each box stays on one card. The total number of boxes stays fixed when moving from one to eight cards. All eight cards completed work in every multi-GPU run. The final row repeats the disk calculation at a larger batch size.
+Each box runs on one GPU. The batch size and seeds stay fixed across columns. The solver selects the number of streams and groups independent boxes automatically. Each configuration uses one host thread per stream on a Xeon Platinum 8163, with an eight-box warm-up before timing. Temporary results use `--no-fsync`.
 
-| Particle | Box side | Boxes | 1 GPU (s) | 8 GPUs (s) | Speedup, 1 to 8 | Peak per GPU (MiB) |
+| Particle | Box side | Boxes | 1 GPU (s) | 2 GPUs (s) | 4 GPUs (s) | 8 GPUs (s) |
 |---|---:|---:|---:|---:|---:|---:|
-| Disk | 16 | 128 | 1.543 | 3.156 | 0.49× | 824 |
-| Disk | 32 | 128 | 2.604 | 3.251 | 0.80× | 830 |
-| Arrow | 16 | 128 | 18.615 | 5.256 | 3.54× | 830 |
-| Arrow | 32 | 128 | 30.374 | 6.867 | 4.42× | 830 |
-| VC8 | 16 | 128 | 138.189 | 23.888 | 5.78× | 830 |
-| VC8 | 32 | 128 | 210.201 | 32.161 | 6.54× | 830 |
-| Disk | 32 | 2,048 | 28.486 | 6.559 | 4.34× | 830 |
+| Disk | 16 | 128 | 0.511 | 0.806 | 1.503 | 3.432 |
+| Disk | 32 | 128 | 0.541 | 0.860 | 1.585 | 3.270 |
+| Arrow | 16 | 128 | 0.818 | 0.924 | 1.591 | 3.085 |
+| Arrow | 32 | 128 | 1.434 | 1.191 | 1.889 | 3.621 |
+| VC8 | 16 | 128 | 1.196 | 1.214 | 1.703 | 3.373 |
+| VC8 | 32 | 128 | 2.501 | 1.851 | 2.171 | 3.670 |
+| Arrow | 32 | 512 | 4.495 | 2.817 | 2.634 | 4.274 |
+| VC8 | 32 | 512 | 8.308 | 4.779 | 3.699 | 4.834 |
+| Disk | 32 | 2,048 | 1.581 | 1.359 | 1.992 | 3.633 |
+| Disk | 32 | 8,192 | 4.786 | 3.046 | 3.046 | 4.461 |
+| Disk | 32 | 16,384 | 9.047 | 5.384 | 4.571 | 5.812 |
 
-For the disk at side 32, eight GPUs took longer than one for 128 boxes. With 2,048 boxes the same comparison gave 4.34× speedup. Across the three large batches each GPU completed 251–262 boxes. The first 128 counts also match the smaller run. At side 32 the eight-GPU VC8 run was 6.54× faster than the one-GPU run. For all six 128-box cases, the four-worker CPU solver finished sooner than either GPU configuration.
+All device counts gave the same number of accepted particles for each seed. Startup costs matter for small batches. For 512 boxes of VC8, four cards gave the shortest wall time on this host.
 
-Device memory is the largest reading on any card in the eight-GPU runs, sampled every 200 ms by `nvidia-smi`. It includes the CUDA context and can miss short allocations. The result files also give host RSS, per-device work counts and the solver's internal batch time. Speedup uses the end-to-end wall times, including device initialization.
-
-[128-box measurements](results/v100.json) · [2,048-box measurements](results/v100-large.json)
+[Individual timings](results/v100-scaling.csv) · [128-box counts](results/v100.json) · [2,048-box counts](results/v100-large.json)
 
 ## Individual decisions
 

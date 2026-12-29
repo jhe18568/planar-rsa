@@ -277,7 +277,8 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
 [[nodiscard]] inline bool write_all_and_fsync_excl(
     const std::filesystem::path& path,
     const void* data,
-    size_t len
+    size_t len,
+    bool durable_fsync = true
 ) noexcept {
 #if defined(__linux__)
     const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
@@ -293,10 +294,11 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
         }
         written += static_cast<size_t>(n);
     }
-    const int rc = ::fsync(fd);
+    const int rc = durable_fsync ? ::fsync(fd) : 0;
     const int c_rc = ::close(fd);
     return (rc == 0 && c_rc == 0);
 #else
+    (void)durable_fsync;
     std::ofstream f(path, std::ios::binary | std::ios::trunc);
     if (!f.is_open()) return false;
     f.write(static_cast<const char*>(data), static_cast<std::streamsize>(len));
@@ -341,7 +343,8 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
     const std::filesystem::path& final_path,
     const void* data,
     size_t len,
-    std::string& out_sha256
+    std::string& out_sha256,
+    bool durable_fsync = true
 ) {
     std::error_code ec;
     if (tmp_path.has_parent_path()) {
@@ -352,7 +355,7 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
         std::filesystem::create_directories(final_path.parent_path(), ec);
         if (ec) return false;
     }
-    if (!write_all_and_fsync_excl(tmp_path, data, len)) {
+    if (!write_all_and_fsync_excl(tmp_path, data, len, durable_fsync)) {
         std::filesystem::remove(tmp_path, ec);
         return false;
     }
@@ -361,17 +364,20 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
         std::filesystem::remove(tmp_path, ec);
         return false;
     }
-    const std::filesystem::path parent =
-        final_path.has_parent_path() ? final_path.parent_path() : std::filesystem::path(".");
-    if (!fsync_directory(parent)) {
-        return false;
+    if (durable_fsync) {
+        const std::filesystem::path parent =
+            final_path.has_parent_path() ? final_path.parent_path() : std::filesystem::path(".");
+        if (!fsync_directory(parent)) {
+            return false;
+        }
     }
     return true;
 }
 
 [[nodiscard]] inline bool append_line_fsync(
     const std::filesystem::path& path,
-    std::string_view line
+    std::string_view line,
+    bool durable_fsync = true
 ) noexcept {
 #if defined(__linux__)
     const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
@@ -387,10 +393,11 @@ inline constexpr const char* kTmpInflightDirName = ".tmp_inflight";
         }
         written += static_cast<size_t>(n);
     }
-    const int rc = ::fsync(fd);
+    const int rc = durable_fsync ? ::fsync(fd) : 0;
     const int c_rc = ::close(fd);
     return (rc == 0 && c_rc == 0);
 #else
+    (void)durable_fsync;
     std::ofstream f(path, std::ios::binary | std::ios::app);
     if (!f.is_open()) return false;
     f.write(line.data(), static_cast<std::streamsize>(line.size()));
@@ -727,6 +734,7 @@ struct RuntimeConfig {
     std::unordered_set<int> pre_quarantined_gpus;
     bool verify_existing_on_start = true;
     bool write_progress_json = true;
+    bool durable_fsync = true;         // Set false only for ephemeral scratch directories deleted on exit
     // Application-specific artifacts must match the validated receipt before resume.
     std::function<bool(const ShardTask&, const ReceiptRecord&)> validate_resumed;
     int streams_per_gpu = 1;
@@ -986,10 +994,54 @@ public:
         });
     }
 
+    struct PendingShard {
+        ShardTask task;
+        std::string expected_spec_sha256;
+        int attempts = 0;
+        int hw_requeues = 0;
+        int last_failed_gpu = -1;
+    };
+
+    struct SlotWaveContext {
+        std::function<bool()> gpu_online;
+        std::function<bool()> all_work_done;
+        std::function<bool(PendingShard&)> try_claim;
+        std::function<void(PendingShard&&, ShardExecResult&&, double)> commit;
+    };
+
     using SlotWorkerFn = std::function<ShardExecResult(int gpu_id, int worker_slot,
                                                        const ShardTask&, int attempt)>;
+    using SlotWaveWorkerFn = std::function<void(int gpu_id, int worker_slot, SlotWaveContext& ctx)>;
 
     TelemetrySummary run_on_slots(std::vector<ShardTask> tasks, const SlotWorkerFn& worker_fn) {
+        return run_waves_on_slots(std::move(tasks), [&](int gid, int slot, SlotWaveContext& ctx) {
+            while (ctx.gpu_online()) {
+                PendingShard item{};
+                if (!ctx.try_claim(item)) {
+                    if (ctx.all_work_done()) break;
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    continue;
+                }
+                const auto t0 = std::chrono::steady_clock::now();
+                ShardExecResult res{};
+                try {
+                    res = worker_fn(gid, slot, item.task, item.attempts);
+                } catch (const std::exception& ex) {
+                    res.outcome = ShardOutcome::TransientError;
+                    res.error_message = std::string("exception: ") + ex.what();
+                } catch (...) {
+                    res.outcome = ShardOutcome::TransientError;
+                    res.error_message = "unknown C++ exception";
+                }
+                const auto t1 = std::chrono::steady_clock::now();
+                const double shard_wall_ms =
+                    std::chrono::duration<double, std::milli>(t1 - t0).count();
+                ctx.commit(std::move(item), std::move(res), shard_wall_ms);
+            }
+        });
+    }
+
+    TelemetrySummary run_waves_on_slots(std::vector<ShardTask> tasks, const SlotWaveWorkerFn& wave_worker_fn) {
         // 0. Validate shard_id & canonical output path uniqueness BEFORE touching disk
         detail::validate_task_batch(tasks, cfg_.out_dir);
 
@@ -1047,15 +1099,7 @@ public:
             }
         }
 
-        struct PendingItem {
-            ShardTask task;
-            std::string expected_spec_sha256;
-            int attempts = 0;
-            int hw_requeues = 0;
-            int last_failed_gpu = -1;
-        };
-
-        std::vector<PendingItem> work_queue;
+        std::vector<PendingShard> work_queue;
         work_queue.reserve(tasks.size());
 
         TelemetrySummary summary{};
@@ -1073,19 +1117,19 @@ public:
                 if (rec.spec_sha256 != expected_spec) {
                     ++audit.spec_mismatch_requeued;
                     audit.spec_mismatch_shard_ids.push_back(t.shard_id);
-                    work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                    work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
                     continue;
                 }
                 if (!validate_receipt_record(rec, expected_spec)) {
                     ++audit.invalid_cert_requeued;
                     audit.invalid_cert_shard_ids.push_back(t.shard_id);
-                    work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                    work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
                     continue;
                 }
                 if (!std::filesystem::is_regular_file(fpath)) {
                     ++audit.missing_requeued;
                     audit.missing_shard_ids.push_back(t.shard_id);
-                    work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                    work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
                     continue;
                 }
                 if (!Sha256::hash_file(fpath, actual_sha, actual_bytes) ||
@@ -1093,13 +1137,13 @@ public:
                     actual_bytes != rec.output_bytes) {
                     ++audit.corrupt_requeued;
                     audit.corrupt_shard_ids.push_back(t.shard_id);
-                    work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                    work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
                     continue;
                 }
                 if (cfg_.validate_resumed && !cfg_.validate_resumed(t, rec)) {
                     ++audit.invalid_cert_requeued;
                     audit.invalid_cert_shard_ids.push_back(t.shard_id);
-                    work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                    work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
                     continue;
                 }
                 ++audit.valid_completed;
@@ -1107,7 +1151,7 @@ public:
                 ++summary.skipped_resumed_shards;
                 accumulate_certificate_counts(summary, rec);
             } else {
-                work_queue.push_back(PendingItem{t, expected_spec, 0, 0, -1});
+                work_queue.push_back(PendingShard{t, expected_spec, 0, 0, -1});
             }
         }
 
@@ -1133,7 +1177,7 @@ public:
         std::atomic<uint64_t> tmp_seq{0};
 
         std::mutex retry_mu;
-        std::deque<PendingItem> retry_queue;
+        std::deque<PendingShard> retry_queue;
         std::atomic<uint64_t> retry_size{0};
 
         std::mutex manifest_mu;
@@ -1178,11 +1222,16 @@ public:
             }
 #endif
 
-            while (online[device_index].load(std::memory_order_acquire)) {
-                PendingItem item{};
+            SlotWaveContext ctx{};
+            ctx.gpu_online = [&]() -> bool {
+                return online[device_index].load(std::memory_order_acquire);
+            };
+            ctx.all_work_done = [&]() -> bool {
+                return remaining_work.load(std::memory_order_acquire) == 0ULL;
+            };
+            ctx.try_claim = [&](PendingShard& item) -> bool {
+                if (!online[device_index].load(std::memory_order_acquire)) return false;
                 bool claimed = false;
-
-                // Retry path (mutex touched ONLY when retry_size > 0)
                 if (retry_size.load(std::memory_order_acquire) > 0) {
                     std::lock_guard<std::mutex> lk(retry_mu);
                     if (!retry_queue.empty()) {
@@ -1204,8 +1253,6 @@ public:
                         }
                     }
                 }
-
-                // Lock-free hot-path LPT steal
                 if (!claimed) {
                     const uint64_t idx = next_primary.fetch_add(1, std::memory_order_relaxed);
                     if (idx < primary_total) {
@@ -1213,32 +1260,10 @@ public:
                         claimed = true;
                     }
                 }
-
-                if (!claimed) {
-                    if (remaining_work.load(std::memory_order_acquire) == 0) {
-                        break;
-                    }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                    continue;
-                }
-
-                item.attempts += 1;
-
-                const auto t0 = std::chrono::steady_clock::now();
-                ShardExecResult res{};
-                try {
-                    res = worker_fn(gid, slot, item.task, item.attempts);
-                } catch (const std::exception& ex) {
-                    res.outcome = ShardOutcome::TransientError;
-                    res.error_message = std::string("exception: ") + ex.what();
-                } catch (...) {
-                    res.outcome = ShardOutcome::TransientError;
-                    res.error_message = "unknown C++ exception";
-                }
-                const auto t1 = std::chrono::steady_clock::now();
-                const double shard_wall_ms =
-                    std::chrono::duration<double, std::milli>(t1 - t0).count();
-
+                if (claimed) item.attempts += 1;
+                return claimed;
+            };
+            ctx.commit = [&](PendingShard&& item, ShardExecResult&& res, double shard_wall_ms) {
 #if RSA_HAS_CUDA
                 // Mandatory CUDA completion verification BEFORE committing any receipt:
                 // Check the worker stream, or the whole device for executors without a dedicated stream.
@@ -1287,7 +1312,8 @@ public:
                         final_path,
                         res.output_bytes.data(),
                         res.output_bytes.size(),
-                        sha_hex
+                        sha_hex,
+                        cfg_.durable_fsync
                     );
 
                     ReceiptRecord rec{};
@@ -1339,7 +1365,7 @@ public:
                              << "}\n";
                         {
                             std::lock_guard<std::mutex> lk(manifest_mu);
-                            manifest_committed = append_line_fsync(manifest_path, line.str());
+                            manifest_committed = append_line_fsync(manifest_path, line.str(), cfg_.durable_fsync);
                         }
                     }
 
@@ -1354,7 +1380,7 @@ public:
                             accumulate_validated_receipt(summary, rec);
                         }
                         remaining_work.fetch_sub(1, std::memory_order_acq_rel);
-                        continue;
+                        return;
                     }
 
                     res.outcome = ShardOutcome::TransientError;
@@ -1405,7 +1431,9 @@ public:
                     }
                     remaining_work.fetch_sub(1, std::memory_order_acq_rel);
                 }
-            }
+            };
+
+            wave_worker_fn(gid, slot, ctx);
         };
 
         std::vector<std::thread> threads;
@@ -1443,7 +1471,8 @@ public:
             summary.progress_write_ok = write_progress_file(
                 cfg_.out_dir / "progress.json",
                 tmp_staging_dir,
-                summary
+                summary,
+                cfg_.durable_fsync
             );
         }
         return summary;
@@ -1512,7 +1541,8 @@ private:
     [[nodiscard]] static bool write_progress_file(
         const std::filesystem::path& path,
         const std::filesystem::path& tmp_staging_dir,
-        const TelemetrySummary& s
+        const TelemetrySummary& s,
+        bool durable_fsync = true
     ) {
         std::ostringstream js;
         js << std::fixed << std::setprecision(4)
@@ -1567,7 +1597,7 @@ private:
         const std::filesystem::path tmp =
             tmp_staging_dir / ("progress_" + std::to_string(ts) + ".tmp");
         std::string ignored_sha;
-        return atomic_commit_file(tmp, path, body.data(), body.size(), ignored_sha);
+        return atomic_commit_file(tmp, path, body.data(), body.size(), ignored_sha, durable_fsync);
     }
 
     RuntimeConfig cfg_;

@@ -74,7 +74,7 @@ result = solve(particle, L=10, boxes=4, seed=42)
 print(result["complete"], result["mean_coverage"])
 ```
 
-For CUDA, install a compatible NVIDIA toolkit and the GMP and MPFR development libraries. Each GPU runs independent boxes.
+For CUDA, install a compatible NVIDIA toolkit and the GMP and MPFR development libraries. The solver batches independent boxes automatically on each GPU. See [GPU timings by batch size](benchmarks/README.md#tesla-v100-sxm2-32-gb-per-device).
 
 ```sh
 python3 rsa.py --shape vc8 --backend cuda --gpus 1 --boxes 8

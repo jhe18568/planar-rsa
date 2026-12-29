@@ -28,6 +28,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -57,8 +58,9 @@ struct CliArgs {
     bool inspect_only = false;
     bool pin_cpu = false;
     int num_gpus = 1;
-    int streams_per_gpu = 1;
-    int host_threads = 0; // 0 = auto (affinity_cpus / total_slots)
+    int streams_per_gpu = 0; // Zero selects the number of streams automatically.
+    int wave_batch = 0;      // 0 = auto (1=multi-stream GPU-resident; 2..64=lockstep cross-box wave)
+    int host_threads = 0; // Zero divides available CPU threads among the active slots.
     int max_levels = 44;
     double init_dx = 0.35;
     int init_lt = 4;
@@ -66,6 +68,7 @@ struct CliArgs {
     uint32_t prefill_batch_size = default_prefill_batch;
     rsa_voxel::RngKind rng_kind = rsa_voxel::RngKind::SplitMix64;
     bool narrow_pocket_rescue = true;
+    bool durable_fsync = true;
     std::string out_dir = "./voxel_run_out";
 };
 
@@ -86,7 +89,8 @@ void print_usage() {
         << "  --no-voxel            Prefill-only finite-tau run (reports rejection_stall)\n"
         << "  --structure-factor    Compute radially binned 2D structure factor S(k)\n"
         << "  --gpus, --workers <N> Number of physical GPUs (CPU build: worker groups, default 1)\n"
-        << "  --streams-per-gpu <S> Concurrent seeds per GPU (1..4, default 1)\n"
+        << "  --streams-per-gpu <S> Concurrent seeds per GPU (1..16, default auto on CUDA / 1 on CPU)\n"
+        << "  --wave-batch <B>      Lockstep cross-box wave batch size per stream (0=auto, 1=off, 2..64)\n"
         << "  --threads <N>         Host CPU threads per worker for deterministic parallel solve/verify (0=auto)\n"
         << "  --max-levels <int>    Dyadic level threshold before optional rescue (default 44)\n"
         << "  --init-dx <double>    Target initial voxel spacing (default 0.35)\n"
@@ -96,6 +100,7 @@ void print_usage() {
         << "  --rng <name>          Counter RNG stream: splitmix (default) or philox\n"
         << "  --no-narrow-rescue    Disable tiny-active (<=64) local rescue past --max-levels\n"
         << "  --out-dir <path>      Output directory for atomic checkpoints & certs\n"
+        << "  --no-fsync            Skip per-shard fsync (for ephemeral scratch dirs only)\n"
         << "  --pin-cpu             Enable pthread CPU core affinity pinning\n"
         << "  --inspect             Print compiled Shape2D geometry summary and exit\n";
 }
@@ -119,7 +124,20 @@ CliArgs parse_args(int argc, char** argv) {
         else if (arg == "--no-voxel") a.voxel_finish = false;
         else if (arg == "--structure-factor") a.compute_sk = true;
         else if (arg == "--workers" || arg == "--gpus") a.num_gpus = std::stoi(need_val(arg.c_str()));
-        else if (arg == "--streams-per-gpu") a.streams_per_gpu = std::stoi(need_val("--streams-per-gpu"));
+        else if (arg == "--streams-per-gpu") {
+            a.streams_per_gpu = std::stoi(need_val("--streams-per-gpu"));
+            if (a.streams_per_gpu < 1 || a.streams_per_gpu > 16) {
+                throw std::runtime_error("Invalid --streams-per-gpu (expected 1..16)");
+            }
+        }
+        else if (arg == "--wave-batch") {
+            const std::string v = need_val("--wave-batch");
+            size_t used = 0;
+            a.wave_batch = std::stoi(v, &used);
+            if (used != v.size() || a.wave_batch < 0 || a.wave_batch > 64) {
+                throw std::runtime_error("Invalid --wave-batch (expected 0=auto or 1..64)");
+            }
+        }
         else if (arg == "--threads") {
             const std::string v = need_val("--threads");
             size_t used = 0;
@@ -142,6 +160,7 @@ CliArgs parse_args(int argc, char** argv) {
         }
         else if (arg == "--no-narrow-rescue") a.narrow_pocket_rescue = false;
         else if (arg == "--out-dir") a.out_dir = need_val("--out-dir");
+        else if (arg == "--no-fsync") a.durable_fsync = false;
         else if (arg == "--pin-cpu") a.pin_cpu = true;
         else if (arg == "--inspect") a.inspect_only = true;
         else throw std::runtime_error("Unknown CLI option: " + arg);
@@ -149,9 +168,9 @@ CliArgs parse_args(int argc, char** argv) {
     if (!(std::isfinite(a.L) && a.L > 0 && std::isfinite(a.L * a.L)) ||
         !(std::isfinite(a.tau_prefill) && a.tau_prefill >= 0) ||
         !(std::isfinite(a.init_dx) && a.init_dx > 0) || a.num_seeds < 1 ||
-        a.num_gpus < 1 || a.streams_per_gpu < 1 || a.streams_per_gpu > 4 ||
+        a.num_gpus < 1 || a.streams_per_gpu < 0 || a.streams_per_gpu > 16 ||
         a.host_threads < 0 ||
-        a.num_gpus > std::numeric_limits<int>::max() / a.streams_per_gpu ||
+        a.num_gpus > std::numeric_limits<int>::max() / std::max(1, a.streams_per_gpu) ||
         a.max_levels < 0 || !a.batch_size ||
         UINT64_MAX - a.seed_base < static_cast<uint64_t>(a.num_seeds - 1)) {
         throw std::runtime_error("Invalid voxel run domain or seed range");
@@ -239,8 +258,10 @@ std::string run_parameters(const CliArgs& cli, const std::string& source,
     // separate even when SplitMix and all public settings are unchanged.
     spec << verifier_version << " voxel_policy=adaptive-v1";
 #if defined(__CUDACC__)
-    // Older GPU checkpoints ran the interval predicate in the FP64 subdivision kernel.
-    if (!cli.strict_cert && cli.voxel_finish) spec << " gpu_tier_a=fp64";
+    // Older GPU checkpoints ran the interval predicate in the FP64 subdivision/Farkas kernels.
+    if (!cli.strict_cert && cli.voxel_finish) spec << " gpu_tier_a=fp64 tier_b=fp64_v2";
+#else
+    if (!cli.strict_cert && cli.voxel_finish) spec << " tier_b=fp64_v2";
 #endif
     spec << " L_bits=" << rsa_iv::detail::d2u(cli.L)
          << " tau_bits=" << rsa_iv::detail::d2u(cli.tau_prefill)
@@ -292,11 +313,68 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+#if defined(__CUDACC__)
+        {
+            int visible_gpus = 0;
+            const cudaError_t dev_err = cudaGetDeviceCount(&visible_gpus);
+            if (dev_err != cudaSuccess) {
+                throw std::runtime_error(std::string("CUDA device query failed: ") + cudaGetErrorString(dev_err));
+            }
+            if (visible_gpus < cli.num_gpus) {
+                throw std::runtime_error("Requested --gpus " + std::to_string(cli.num_gpus) +
+                                         " but only " + std::to_string(visible_gpus) +
+                                         " CUDA device(s) are visible");
+            }
+        }
+#endif
+
         const int avail_cpus = rsa_voxel::detect_affinity_cpus();
-        const int total_slots = std::max(1, cli.num_gpus * cli.streams_per_gpu);
+        const int max_useful_streams = std::max(1, (cli.num_seeds + cli.num_gpus - 1) / cli.num_gpus);
+        const bool wave_eligible = (!cli.strict_cert && cli.voxel_finish);
+        int effective_wave_batch = 1;
+        int default_streams = 1;
+        if (wave_eligible && cli.wave_batch > 0) {
+            effective_wave_batch = std::min(cli.wave_batch, max_useful_streams);
+#if defined(__CUDACC__)
+            default_streams = 1;
+#endif
+        } else {
+#if defined(__CUDACC__)
+            // Schedule independent boxes within each device.
+            // Use multiple batches per stream for larger non-disk workloads.
+            // Allow the host to rebuild a neighbor grid while another batch runs.
+            // For disks and smaller batches, limit the number of concurrent
+            // workspaces to reduce setup and pinned-memory use.
+            // Certificate generation and prefill-only runs use single-box streams.
+            const int per_gpu = std::max(1, cli.num_seeds / cli.num_gpus);
+            const int cpu_per_gpu = std::max(4, avail_cpus / std::max(1, cli.num_gpus));
+            const int total_slot_budget = std::max(4, 32 / std::max(1, cli.num_gpus));
+            if (wave_eligible && cli.wave_batch == 0 && cli.streams_per_gpu == 0 &&
+                !sh.is_centered_disk && per_gpu >= 32) {
+                default_streams = std::min(4, cpu_per_gpu);
+                effective_wave_batch = std::min(8, std::max(1, per_gpu / std::max(1, 2 * default_streams)));
+            } else {
+                const int auto_stream_cap = (cli.strict_cert || !cli.voxel_finish)
+                    ? 4
+                    : (sh.is_centered_disk
+                        ? std::min(12, std::min(cpu_per_gpu, total_slot_budget))
+                        : std::min(8, std::min(cpu_per_gpu, total_slot_budget)));
+                default_streams = std::min(auto_stream_cap, per_gpu);
+            }
+#endif
+        }
+        const int requested_streams = (cli.streams_per_gpu > 0) ? cli.streams_per_gpu : default_streams;
+        const int effective_streams = std::min(requested_streams, max_useful_streams);
+        const int total_slots = std::max(1, cli.num_gpus * effective_streams);
+#if defined(__CUDACC__)
+        const int auto_cap = (effective_streams >= 4) ? 1 : ((effective_streams > 1) ? 2 : 8);
+        const int auto_threads = std::min(auto_cap, std::max(1, avail_cpus / total_slots));
+#else
+        const int auto_threads = std::max(1, avail_cpus / total_slots);
+#endif
         const int resolved_threads = (cli.host_threads > 0)
             ? std::min(cli.host_threads, avail_cpus)
-            : std::max(1, avail_cpus / total_slots);
+            : auto_threads;
 
         const std::filesystem::path out_dir(cli.out_dir);
         const auto params = run_parameters(cli, shape_source, sh);
@@ -306,13 +384,19 @@ int main(int argc, char** argv) {
         std::mutex sample_mutex;
         std::atomic<bool> cold_failure{false};
 #if defined(__CUDACC__)
-        std::vector<rsa_voxel::DeviceWorkspace> workspaces(cli.num_gpus * cli.streams_per_gpu);
+        std::vector<rsa_voxel::DeviceWorkspace> workspaces(static_cast<size_t>(total_slots));
 #endif
+        std::vector<std::unique_ptr<rsa_voxel::HostThreadPool>> slot_pools;
+        slot_pools.reserve(static_cast<size_t>(total_slots));
+        for (int s = 0; s < total_slots; ++s) {
+            slot_pools.push_back(std::make_unique<rsa_voxel::HostThreadPool>(resolved_threads));
+        }
 
         rsa_devices::RuntimeConfig rcfg;
         rcfg.out_dir = out_dir;
         rcfg.num_gpus = cli.num_gpus;
-        rcfg.streams_per_gpu = cli.streams_per_gpu;
+        rcfg.streams_per_gpu = effective_streams;
+        rcfg.durable_fsync = cli.durable_fsync;
 #if defined(__CUDACC__)
         rcfg.completion_stream = [&](int slot) { return workspaces.at(slot).stream; };
 #endif
@@ -358,59 +442,21 @@ int main(int argc, char** argv) {
             tasks.push_back(std::move(t));
         }
 
-        rsa_devices::MultiGpuRunner runner(rcfg);
-        const auto summary = runner.run_on_slots(tasks, [&](int gpu_id, [[maybe_unused]] int slot, const rsa_devices::ShardTask& task, int /*attempt*/) -> rsa_devices::ShardExecResult {
+        auto build_shard_result = [&](const rsa_devices::ShardTask& task,
+                                      const rsa_voxel::VoxelRunResult& r,
+                                      const std::string& cert_path,
+                                      uint64_t seed) -> rsa_devices::ShardExecResult {
             rsa_devices::ShardExecResult sr{};
-            rsa_voxel::VoxelRunConfig vcfg;
-            vcfg.L = cli.L;
-            vcfg.seed = seeds.at(task.shard_id);
-            vcfg.tau_prefill = cli.tau_prefill;
-            vcfg.voxel_finish = cli.voxel_finish;
-            vcfg.strict_cert = cli.strict_cert;
-            vcfg.init_voxel_dx = cli.init_dx;
-            vcfg.init_lt = cli.init_lt;
-            vcfg.max_voxel_levels = cli.max_levels;
-            vcfg.phase_a_batch_size = cli.batch_size;
-            vcfg.prefill_batch_size = cli.prefill_batch_size;
-            vcfg.rng_kind = cli.rng_kind;
-            vcfg.narrow_pocket_rescue = cli.narrow_pocket_rescue;
-            vcfg.host_threads = resolved_threads;
-            vcfg.compute_structure_factor = cli.compute_sk;
-            vcfg.gpu_id = gpu_id;
-#if defined(__CUDACC__)
-            vcfg.workspace = &workspaces.at(slot);
-#endif
-
-            std::string cert_path;
-            if (cli.strict_cert) {
-                cert_path = (out_dir / "certs" / (task.shard_id + ".rsa_cert")).string();
-                vcfg.cert_out_path = cert_path;
-            }
-
-            rsa_voxel::VoxelRunResult r;
-#if defined(__CUDACC__)
-            try {
-#endif
-                r = rsa_voxel::run_voxel_strict_rsa(sh, vcfg);
-#if defined(__CUDACC__)
-            } catch (const rsa_voxel::CudaFailure& err) {
-                sr.outcome = rsa_devices::detail::is_fatal_cuda_error(err.code)
-                    ? rsa_devices::ShardOutcome::GpuHardwareError : rsa_devices::ShardOutcome::TransientError;
-                sr.error_message = err.what();
-                return sr;
-            }
-#endif
             if (r.endpoint_status == "voxel_undecided") {
                 std::cerr << "Undecided exact overlap for " << task.shard_id << "\n";
                 sr.outcome = rsa_devices::ShardOutcome::TransientError;
                 sr.error_message = "voxel_undecided";
                 return sr;
             }
-
             bool cold_ok = true;
             double cold_ms = 0.0;
             if (cli.strict_cert && r.endpoint_status == "STRICT_SATURATED" && !cert_path.empty()) {
-                const auto cv = cold_verifier::verify_certificate_file(cert_path, sh, cli.L, vcfg.seed, resolved_threads);
+                const auto cv = cold_verifier::verify_certificate_file(cert_path, sh, cli.L, seed, resolved_threads);
                 cold_ok = cv.passed && cv.sha256 == r.cert_sha256 &&
                           cv.n_placed == static_cast<uint32_t>(r.final_accepted) && cv.coverage == r.final_coverage;
                 cold_ms = cv.wall_ms;
@@ -422,7 +468,6 @@ int main(int argc, char** argv) {
                     return sr;
                 }
             }
-
             sr.outcome = rsa_devices::ShardOutcome::Success;
             sr.output_bytes = serialize_result_json(r, cold_ms, cold_ok);
             sr.metrics.single_gpu_kernel_ms = r.kernel_ms;
@@ -443,14 +488,143 @@ int main(int argc, char** argv) {
             } else {
                 sr.metrics.certification_status = rsa_devices::CertStatus::CertifiedPartial;
             }
-
             {
                 std::lock_guard<std::mutex> lk(sample_mutex);
                 samples[task.shard_id] = {r.final_coverage, r.endpoint_status,
                                           static_cast<uint64_t>(r.overlap_pairs)};
             }
             return sr;
-        });
+        };
+
+        rsa_devices::MultiGpuRunner runner(rcfg);
+        rsa_devices::TelemetrySummary summary{};
+        if (effective_wave_batch > 1) {
+            summary = runner.run_waves_on_slots(tasks, [&](int gpu_id, [[maybe_unused]] int slot,
+                                                           rsa_devices::MultiGpuRunner::SlotWaveContext& ctx) {
+                rsa_voxel::VoxelRunConfig base_vcfg;
+                base_vcfg.L = cli.L;
+                base_vcfg.tau_prefill = cli.tau_prefill;
+                base_vcfg.voxel_finish = true;
+                base_vcfg.strict_cert = false;
+                base_vcfg.init_voxel_dx = cli.init_dx;
+                base_vcfg.init_lt = cli.init_lt;
+                base_vcfg.max_voxel_levels = cli.max_levels;
+                base_vcfg.phase_a_batch_size = cli.batch_size;
+                base_vcfg.prefill_batch_size = cli.prefill_batch_size;
+                base_vcfg.rng_kind = cli.rng_kind;
+                base_vcfg.narrow_pocket_rescue = cli.narrow_pocket_rescue;
+                base_vcfg.host_threads = resolved_threads;
+                base_vcfg.host_pool = slot_pools.at(static_cast<size_t>(slot)).get();
+                base_vcfg.compute_structure_factor = cli.compute_sk;
+                base_vcfg.gpu_id = gpu_id;
+#if defined(__CUDACC__)
+                base_vcfg.workspace = &workspaces.at(slot);
+#endif
+                rsa_voxel::WaveBatchRunner wave_runner;
+                uint64_t next_tag = 1ULL;
+                std::map<uint64_t, rsa_devices::MultiGpuRunner::PendingShard> in_flight;
+
+                while (ctx.gpu_online()) {
+                    bool claimed_any = false;
+                    auto claim_cb = [&](uint64_t& out_seed, uint64_t& out_tag) -> bool {
+                        if (!ctx.gpu_online()) return false;
+                        rsa_devices::MultiGpuRunner::PendingShard item{};
+                        if (!ctx.try_claim(item)) return false;
+                        claimed_any = true;
+                        out_seed = seeds.at(item.task.shard_id);
+                        out_tag = next_tag++;
+                        in_flight.emplace(out_tag, std::move(item));
+                        return true;
+                    };
+                    auto complete_cb = [&](uint64_t tag, rsa_voxel::VoxelRunResult&& r) {
+                        auto it = in_flight.find(tag);
+                        if (it == in_flight.end()) return;
+                        auto pending = std::move(it->second);
+                        in_flight.erase(it);
+                        auto sr = build_shard_result(pending.task, r, "", seeds.at(pending.task.shard_id));
+                        ctx.commit(std::move(pending), std::move(sr), r.wall_ms);
+                    };
+
+                    try {
+                        wave_runner.run_stream(sh, base_vcfg, static_cast<uint32_t>(effective_wave_batch),
+                                               claim_cb, complete_cb);
+#if defined(__CUDACC__)
+                    } catch (const rsa_voxel::CudaFailure& err) {
+                        const auto outcome = rsa_devices::detail::is_fatal_cuda_error(err.code)
+                            ? rsa_devices::ShardOutcome::GpuHardwareError
+                            : rsa_devices::ShardOutcome::TransientError;
+                        for (auto& kv : in_flight) {
+                            rsa_devices::ShardExecResult sr{};
+                            sr.outcome = outcome;
+                            sr.error_message = err.what();
+                            ctx.commit(std::move(kv.second), std::move(sr), 0.0);
+                        }
+                        in_flight.clear();
+#endif
+                    } catch (const std::exception& ex) {
+                        for (auto& kv : in_flight) {
+                            rsa_devices::ShardExecResult sr{};
+                            sr.outcome = rsa_devices::ShardOutcome::TransientError;
+                            sr.error_message = std::string("wave exception: ") + ex.what();
+                            ctx.commit(std::move(kv.second), std::move(sr), 0.0);
+                        }
+                        in_flight.clear();
+                    }
+
+                    if (!claimed_any) {
+                        if (ctx.all_work_done()) break;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                }
+                try { wave_runner.release(); }
+                catch (const std::exception& ex) { std::cerr << "wave runner release: " << ex.what() << "\n"; }
+            });
+        } else {
+            summary = runner.run_on_slots(tasks, [&](int gpu_id, [[maybe_unused]] int slot, const rsa_devices::ShardTask& task, int /*attempt*/) -> rsa_devices::ShardExecResult {
+                rsa_voxel::VoxelRunConfig vcfg;
+                vcfg.L = cli.L;
+                vcfg.seed = seeds.at(task.shard_id);
+                vcfg.tau_prefill = cli.tau_prefill;
+                vcfg.voxel_finish = cli.voxel_finish;
+                vcfg.strict_cert = cli.strict_cert;
+                vcfg.init_voxel_dx = cli.init_dx;
+                vcfg.init_lt = cli.init_lt;
+                vcfg.max_voxel_levels = cli.max_levels;
+                vcfg.phase_a_batch_size = cli.batch_size;
+                vcfg.prefill_batch_size = cli.prefill_batch_size;
+                vcfg.rng_kind = cli.rng_kind;
+                vcfg.narrow_pocket_rescue = cli.narrow_pocket_rescue;
+                vcfg.host_threads = resolved_threads;
+                vcfg.host_pool = slot_pools.at(static_cast<size_t>(slot)).get();
+                vcfg.compute_structure_factor = cli.compute_sk;
+                vcfg.gpu_id = gpu_id;
+#if defined(__CUDACC__)
+                vcfg.workspace = &workspaces.at(slot);
+#endif
+
+                std::string cert_path;
+                if (cli.strict_cert) {
+                    cert_path = (out_dir / "certs" / (task.shard_id + ".rsa_cert")).string();
+                    vcfg.cert_out_path = cert_path;
+                }
+
+                rsa_voxel::VoxelRunResult r;
+#if defined(__CUDACC__)
+                try {
+#endif
+                    r = rsa_voxel::run_voxel_strict_rsa(sh, vcfg);
+#if defined(__CUDACC__)
+                } catch (const rsa_voxel::CudaFailure& err) {
+                    rsa_devices::ShardExecResult sr{};
+                    sr.outcome = rsa_devices::detail::is_fatal_cuda_error(err.code)
+                        ? rsa_devices::ShardOutcome::GpuHardwareError : rsa_devices::ShardOutcome::TransientError;
+                    sr.error_message = err.what();
+                    return sr;
+                }
+#endif
+                return build_shard_result(task, r, cert_path, vcfg.seed);
+            });
+        }
 
 #if defined(__CUDACC__)
         for (auto& ws : workspaces) ws.release();
@@ -458,16 +632,25 @@ int main(int argc, char** argv) {
         if (cold_failure || summary.failed_shards || summary.completed_shards != tasks.size() ||
             !summary.progress_write_ok || samples.size() != tasks.size()) {
             std::cerr << "voxel run failed; completed " << summary.completed_shards << "/" << tasks.size() << "\n";
+            for (const auto& g : summary.gpus) {
+                if (!g.active || !g.quarantine_reason.empty()) {
+                    std::cerr << "  gpu " << g.gpu_id << " quarantined: " << g.quarantine_reason << "\n";
+                }
+            }
             return 1;
         }
         std::vector<double> coverages;
+        std::vector<uint64_t> incomplete_seeds;
         uint64_t total_strict = 0, total_fp64_zero = 0, total_incomplete = 0, total_overlaps = 0;
         for (const auto& task : tasks) {
             const Sample& sample = samples.at(task.shard_id);
             total_overlaps += sample.overlaps;
             if (sample.endpoint == "STRICT_SATURATED") ++total_strict;
             else if (sample.endpoint == "voxel_eliminated_fp64") ++total_fp64_zero;
-            else if (sample.endpoint == "voxel_incomplete") ++total_incomplete;
+            else if (sample.endpoint == "voxel_incomplete") {
+                ++total_incomplete;
+                incomplete_seeds.push_back(seeds.at(task.shard_id));
+            }
             coverages.push_back(sample.coverage);
         }
         if (cli.strict_cert && cli.voxel_finish && total_strict != tasks.size()) {
@@ -491,8 +674,13 @@ int main(int argc, char** argv) {
                   << " L=" << cli.L
                   << " shards=" << summary.completed_shards << "/" << summary.total_shards
                   << " resumed=" << summary.skipped_resumed_shards
-                  << " mean_theta=" << mean_cov << "+-" << se_cov
-                  << " STRICT_SATURATED=" << total_strict
+                  << " mean_theta=";
+        if (total_incomplete > 0) {
+            std::cout << "incomplete";
+        } else {
+            std::cout << mean_cov << "+-" << se_cov;
+        }
+        std::cout << " STRICT_SATURATED=" << total_strict
                   << " vox_fp64=" << total_fp64_zero
                   << " incomplete=" << total_incomplete
                   << " overlaps=" << total_overlaps << "\n"
@@ -500,7 +688,17 @@ int main(int argc, char** argv) {
                   << " sum_kernel_ms=" << summary.sum_single_gpu_kernel_ms
                   << " gross_props/s(wall)=" << summary.gross_proposals_per_sec_wall
                   << " acc_moves/s(wall)=" << summary.accepted_moves_per_sec_wall << "\n";
-        return total_overlaps == 0 ? 0 : 1;
+        if (!incomplete_seeds.empty()) {
+            std::cerr << "WARNING: " << incomplete_seeds.size() << "/" << tasks.size()
+                      << " box(es) did not reach saturation (voxel_incomplete), seeds=[";
+            for (size_t i = 0; i < incomplete_seeds.size(); ++i) {
+                if (i > 0) std::cerr << ",";
+                std::cerr << incomplete_seeds[i];
+            }
+            std::cerr << "]\n";
+        }
+        if (total_overlaps != 0) return 1;
+        return total_incomplete == 0 ? 0 : 2;
     } catch (const std::exception& ex) {
         std::cerr << "FATAL: " << ex.what() << "\n";
         return 1;

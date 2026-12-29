@@ -168,6 +168,32 @@ class Interface(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rsa.solve(**kwargs)
 
+    def test_cuda_inspection_and_incomplete_batch(self):
+        def invoke(args, **kwargs):
+            if '--inspect' in args:
+                return subprocess.CompletedProcess(args, 0, metrics, '')
+            self.assertIn('--no-fsync', args)
+            folder = Path(args[args.index('--out-dir') + 1]) / 'shards'
+            folder.mkdir(parents=True)
+            row = dict(seed=9, L=10, final_accepted=42, final_coverage=.42,
+                       overlap_pairs=0, endpoint_status='voxel_incomplete', surviving_voxels=3)
+            (folder / 'seed9.json').write_text(json.dumps(row))
+            return subprocess.CompletedProcess(args, 2, '', '')
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(subprocess, 'run', side_effect=invoke):
+            name = 'area=3 r_max=17'
+            args = ('voxel_strict_gpu', dict(kind='disk', id=name), 10, 1, 9, 1, Path(tmp))
+            for metrics in ('  area=2 r_max=0.6', '  area=1 r_max=nan', '  area=1 r_max=3'):
+                with self.assertRaises(ValueError):
+                    rsa._voxel(*args)
+            metrics = f'shape={name} mode=ArcSpline\n  area=1 perimeter=3.54 r_max=0.6\n'
+            rows = rsa._voxel(*args)
+            result = rsa._summarize(rows, name, 10, 1, 9, 'cuda', False, [])
+            self.assertFalse(result['complete'])
+            self.assertIsNone(result['mean_coverage'])
+            self.assertIsNone(result['standard_error'])
+            self.assertEqual(result['runs'][0]['remaining_cells'], 3)
+
     def test_partial(self):
         row = dict(seed=9,L=10,final_accepted=42,final_coverage=.42,overlap_pairs=0,
                    endpoint_status='voxel_incomplete',surviving_voxels=3)

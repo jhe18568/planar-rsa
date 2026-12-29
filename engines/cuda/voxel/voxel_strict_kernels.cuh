@@ -43,4 +43,5 @@
 #include "detail/refinement.cuh"
 #include "detail/diagnostics.cuh"
 #include "detail/simulation.cuh"
+#include "detail/wave_batch.cuh"
 #endif

@@ -180,6 +180,8 @@ Save as `input.json` and run `./build/particles run-batch input.json output.json
 | Polygon insertion | `make barrier` with CMake, GMP and MPFR |
 | Multi-device voxel simulation | `engines/cuda/bin/voxel_strict --shape disk --L 16 --seeds 4 --out-dir build/disks` |
 
+The native CUDA voxel solver schedules streams and independent boxes automatically. Use `--streams-per-gpu` (1–16) to set the stream count and `--wave-batch` (2–64) to group boxes per stream when supported. A batch size of 1 disables grouping and 0 restores automatic selection. Use `--no-fsync` only for temporary output. Exit status 2 indicates an incomplete batch. The Python interface reports incomplete boxes and withholds the saturation mean.
+
 ---
 
 ## Python interface

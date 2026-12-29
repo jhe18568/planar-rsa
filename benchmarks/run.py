@@ -85,7 +85,7 @@ def boxes(directory, method, shape, side, n, workers):
         spec.write_text(json.dumps(particle))
         command = [rsa.CUDA / "voxel_strict_gpu", "--shape-json", spec, "--L", side,
                    "--seeds", n, "--seed-base", SEED, "--gpus", workers,
-                   "--tau-prefill", 32, "--threads", 4, "--out-dir", result]
+                   "--tau-prefill", 32, "--threads", 1, "--no-fsync", "--out-dir", result]
         elapsed, rss, details = measured_gpu(command, directory, workers)
     else:
         tasks = [dict(label=str(i), seed=i, L=side, shape_id=particle["id"],
